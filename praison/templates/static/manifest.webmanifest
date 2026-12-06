@@ -1,0 +1,13 @@
+{
+  "name": "praison",
+  "short_name": "praison",
+  "description": "Plans office, WFH and leave days on top of a Praise time-tracking account and projects the month's hours.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#14161a",
+  "theme_color": "#14161a",
+  "icons": [
+    { "src": "/static/favicon.svg", "sizes": "any", "type": "image/svg+xml" },
+    { "src": "/static/apple-touch-icon.png", "sizes": "180x180", "type": "image/png" }
+  ]
+}

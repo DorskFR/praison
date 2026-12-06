@@ -1,7 +1,7 @@
 [project]
 name = "praison"
-version = "0.6.8"
-description = "Web planning tool for Praise time tracking with workplace rules"
+version = "0.7.0"
+description = "Plans office, WFH and leave days on top of a Praise time-tracking account and projects the month's hours."
 authors = [
     { name = "DorskFR", email = "dorsk.dev@gmail.com" }
 ]
@@ -17,6 +17,7 @@ dependencies = [
     "itsdangerous>=2.2.0",
 ]
 readme = "README.md"
+license = "MIT"
 requires-python = ">= 3.12"
 
 [build-system]

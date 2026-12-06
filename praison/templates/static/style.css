@@ -145,6 +145,12 @@ main { max-width: 760px; margin: 0 auto; padding: var(--sp-4) var(--sp-3) var(--
 
 /* ---------- header / toolbar ---------- */
 header { margin-bottom: var(--sp-3); }
+.app-bar { display: flex; align-items: center; margin-bottom: var(--sp-3); }
+.brand { display: inline-flex; align-items: center; gap: var(--sp-2); color: var(--fg); text-decoration: none; }
+.brand img { display: block; }
+.brand-text { display: flex; flex-direction: column; line-height: 1.1; }
+.brand-name { font-weight: 600; letter-spacing: 0.01em; }
+.brand .version { font-size: var(--fs-xs); color: var(--dim); font-variant-numeric: tabular-nums; }
 .month-nav { display: flex; align-items: center; gap: var(--sp-2); }
 .month-nav h1 {
   font-size: var(--fs-lg);
@@ -154,14 +160,6 @@ header { margin-bottom: var(--sp-3); }
   flex: 1;
   text-align: center;
   letter-spacing: 0.01em;
-}
-.month-nav h1 .version {
-  font-size: var(--fs-xs, 0.7rem);
-  font-weight: 400;
-  color: var(--muted, #888);
-  margin-left: var(--sp-1);
-  vertical-align: super;
-  letter-spacing: 0;
 }
 .nav-arrow {
   display: inline-flex;

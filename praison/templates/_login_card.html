@@ -1,9 +1,9 @@
 <div class="card">
-  <h1>praison</h1>
+  <h1>Sign in</h1>
   {% if reauth %}
   <p class="meta">Your Praise authorization expired — reconnect to continue.</p>
   {% else %}
-  <p class="meta">Sign in by authorizing praison in your Praise account.</p>
+  <p class="meta">Authorize praison in your Praise account.</p>
   {% endif %}
   {% if error %}<p class="banner error">⚠ {{ error }}</p>{% endif %}
   <form hx-post="/login/start" hx-target="#card" hx-swap="innerHTML">

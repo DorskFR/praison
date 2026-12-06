@@ -34,7 +34,8 @@ def parse_summary(data: dict[str, Any]) -> ServerSummary:
 def parse_timesheet(
     data: dict[str, Any],
     location_categories: dict[str, str] | None = None,
-    now: datetime | None = None,
+    *,
+    now: datetime,
     hours_per_day: int = 8,
 ) -> list[DayRecord]:
     """Parse the `days` array of a Praise timesheet into DayRecords.
@@ -47,8 +48,7 @@ def parse_timesheet(
     name heuristic when the id is unknown.
     """
     tz = parse_timezone(data)
-    if now is None:
-        now = datetime.now(tz)
+    now = now.astimezone(tz)
     location_categories = location_categories or {}
 
     records = []

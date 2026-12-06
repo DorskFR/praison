@@ -1,49 +1,72 @@
+<img src="docs/assets/icon.svg" width="64" height="64" alt="">
+
 # praison
 
-Self-hosted web app for planning your hours on a Praise time-tracking instance: plan future office / WFH / leave days and see a live monthly projection against your workplace rules.
+Plans office, WFH and leave days on top of a Praise time-tracking account and projects the month's hours.
 
-| Dark | Light |
-| --- | --- |
-| ![Planner — dark theme](docs/screenshot-dark.png) | ![Planner — light theme](docs/screenshot-light.png) |
+[![release](https://img.shields.io/github/v/release/DorskFR/praison)](https://github.com/DorskFR/praison/releases)
+[![CI](https://github.com/DorskFR/praison/actions/workflows/ci.yml/badge.svg)](https://github.com/DorskFR/praison/actions/workflows/ci.yml)
+[![license](https://img.shields.io/github/license/DorskFR/praison)](LICENSE)
 
-## Run with Docker (recommended)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.png">
+  <img alt="praison month view with office, WFH, balance and end-of-month totals above a day-by-day table" src="docs/assets/hero-light.png" width="800">
+</picture>
 
-```bash
+Reads clocked sessions and leave from Praise, merges them with planned future days, and checks the month against the office floor, the WFH quota and the daily hour target. Sign-in uses Praise's device authorization: praison never sees a Praise password.
+
+## Features
+
+- Month view: clocked, planned and required hours for office and WFH
+- Running balance per day and the clock-out time that clears today's target
+- Planned days: office hours, WFH hours, full, half or unpaid leave, a note
+- Per-user hours per day and WFH allowance per business day
+- Japanese public holidays
+
+## Quick start
+
+```sh
 docker compose up
 ```
 
-That's the whole setup — one command, no files to mount, no keys to generate. Open <http://localhost:24601>, enter your **Praise URL**, then **authorize praison in Praise**: praison shows a short code and a link, you approve it in your own Praise session (where 2FA and the captcha are handled), and praison is signed in. No Praise password is ever entered into or stored by praison — only the resulting access token, encrypted, per user. The encryption key and Postgres data are created once and persist in named Docker volumes.
+Open <http://localhost:24601>, enter the Praise URL, and approve the code shown in Praise. The encryption key and Postgres data persist in named Docker volumes.
 
-Or run the published image directly (no Postgres — falls back to SQLite stored in the volume):
+Single container, SQLite in the volume:
 
-```bash
+```sh
 docker run -d -p 24601:24601 -v praison-data:/data ghcr.io/dorskfr/praison:latest
 ```
 
-## Run locally
+## Configuration
 
-```bash
-make setup
-make run          # http://localhost:24601
-```
+| Variable | Default | Effect |
+|---|---|---|
+| `DB_HOST` | unset | Postgres host; SQLite under `$XDG_CONFIG_HOME/praison` when unset |
+| `DB_NAME`, `DB_USER`, `DB_PASS` | `praison`, `postgres`, `postgres` | Postgres connection |
+| `PRAISON_ALLOWED_PRAISE_URLS` | unset (any) | Comma-separated Praise hosts accepted at sign-in |
+| `PRAISON_HTTPS_ONLY` | `true` | `Secure` flag on the session cookie |
+| `PRAISON_SECRET_KEY` | generated in `/data` | Key that encrypts stored Praise tokens |
+| `PORT` | `24601` | Listen port |
+| `LOG_LEVEL` | `INFO` | Log level; logs are logfmt on stderr |
 
-Local mode stores everything (SQLite database, encryption key) under `~/.config/praison/`.
+`GET /healthz` returns 200 when the database answers. `GET /version` returns `{"version": "x.y.z"}`.
 
-## Settings
+## Limitations
 
-Per-user options live behind the ⚙ button:
-
-- **Hours per day** — your daily working-hour target.
-- **WFH hours per business day** — your remote-work allowance per business day.
+- Holidays and the WFH rules follow Japanese workplaces.
+- Any account on an allowed Praise server can sign in.
 
 ## Development
 
-```bash
-make test
-make lint
-make lint/fix
+```sh
+git clone https://github.com/DorskFR/praison && cd praison
+make setup
+make test lint
+make run          # http://localhost:24601
 ```
+
+Demo data and screenshots: [docs/development.md](docs/development.md).
 
 ## License
 
-[WTFPL](LICENSE) — do what the fuck you want to.
+[MIT](LICENSE)

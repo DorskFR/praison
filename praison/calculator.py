@@ -3,7 +3,7 @@
 from calendar import monthrange
 from datetime import date, datetime, timedelta
 
-from praison.duration import JST, Duration
+from praison.duration import Duration
 from praison.holidays import is_working_day
 from praison.models import (
     DayRecord,
@@ -32,7 +32,8 @@ def calculate_month_stats(
     year: int,
     month: int,
     merged_records: list[DayRecord],
-    today: date | None = None,
+    *,
+    now: datetime,
     hours_per_day: int = DEFAULT_HOURS_PER_DAY,
     wfh_hours_per_day: float = DEFAULT_WFH_HOURS_PER_DAY,
     server_summary: ServerSummary | None = None,
@@ -56,11 +57,9 @@ def calculate_month_stats(
     If `server_summary` is provided, local results are compared against it and
     discrepancies are flagged in the returned stats.
 
-    Args:
-        today: If provided, balance will be calculated only for past/today records
+    Balances cover records up to and including `now`'s date.
     """
-    if today is None:
-        today = datetime.now(JST).date()
+    today = now.date()
 
     wfh_quota_per_day_minutes = int(wfh_hours_per_day * 60)
 
@@ -140,7 +139,7 @@ def calculate_month_stats(
     suggested_clockout_time = _suggested_clockout(
         merged_records,
         daily_balances,
-        today,
+        now,
         hours_per_day,
         total_wfh_quota_minutes,
         office_required_minutes=int(office_required_hours * 60),
@@ -202,7 +201,7 @@ def _find_discrepancies(
 def _suggested_clockout(
     merged_records: list[DayRecord],
     daily_balances: dict[date, int],
-    today: date,
+    now: datetime,
     hours_per_day: int,
     total_wfh_quota_minutes: int,
     office_required_minutes: int,
@@ -231,6 +230,7 @@ def _suggested_clockout(
     but they are real work happening now, so we credit them to today's worked total and
     to the office floor, matching Praise's own live dashboard.
     """
+    today = now.date()
     today_record = next((r for r in merged_records if r.date == today), None)
     if not today_record or today_record.day_type != DayType.WORKING_DAY:
         return None
@@ -272,7 +272,7 @@ def _suggested_clockout(
 
     if remaining_minutes <= 0:
         return "Done ✓"
-    clockout_time = datetime.now(JST) + timedelta(minutes=remaining_minutes)
+    clockout_time = now + timedelta(minutes=remaining_minutes)
     return clockout_time.strftime("%H:%M")
 
 
@@ -358,7 +358,8 @@ def merge_actual_and_planned(
     planned_days: list[PlannedDay],
     year: int,
     month: int,
-    today: date | None = None,
+    *,
+    today: date,
     hours_per_day: int = DEFAULT_HOURS_PER_DAY,
 ) -> list[DayRecord]:
     """
@@ -368,9 +369,6 @@ def merge_actual_and_planned(
     For future dates, create records from planned data or auto-generate defaults.
     Future working days without plans default to `hours_per_day` office work.
     """
-    if today is None:
-        today = datetime.now(JST).date()
-
     actual_by_date = {record.date: record for record in actual_records}
     planned_by_date = {planned.date: planned for planned in planned_days}
 

@@ -1,6 +1,6 @@
 """Tests for the workplace rules calculator."""
 
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 
 from praison.calculator import (
     _suggested_clockout,
@@ -8,7 +8,7 @@ from praison.calculator import (
     generate_month_calendar,
     merge_actual_and_planned,
 )
-from praison.duration import Duration
+from praison.duration import JST, Duration
 from praison.models import (
     DayRecord,
     DayType,
@@ -19,6 +19,10 @@ from praison.models import (
 )
 
 YEAR, MONTH = 2026, 6  # June 2026: 22 working days, no JP holiday
+
+
+def _noon(day: date) -> datetime:
+    return datetime.combine(day, time(12, 0), tzinfo=JST)
 
 
 def _work_day(day: int, office_minutes: int = 0, remote_minutes: int = 0) -> DayRecord:
@@ -42,7 +46,7 @@ def test_generate_month_calendar() -> None:
 
 def test_basic_stats_with_default_wfh_rate() -> None:
     records = generate_month_calendar(YEAR, MONTH)
-    stats, _ = calculate_month_stats(YEAR, MONTH, records, today=date(YEAR, MONTH, 1))
+    stats, _ = calculate_month_stats(YEAR, MONTH, records, now=_noon(date(YEAR, MONTH, 1)))
     assert stats.working_days == 22
     assert stats.total_required_hours == 22 * 8
     # 1.5h per business day
@@ -53,7 +57,7 @@ def test_basic_stats_with_default_wfh_rate() -> None:
 def test_wfh_rate_is_configurable() -> None:
     records = generate_month_calendar(YEAR, MONTH)
     stats, _ = calculate_month_stats(
-        YEAR, MONTH, records, today=date(YEAR, MONTH, 1), wfh_hours_per_day=1.0
+        YEAR, MONTH, records, now=_noon(date(YEAR, MONTH, 1)), wfh_hours_per_day=1.0
     )
     assert stats.wfh_quota_hours == 22.0
     assert stats.office_required_hours == 22 * 8 - 22
@@ -65,7 +69,7 @@ def test_balance_caps_wfh_at_quota() -> None:
     wfh_days = [d for d in records if d.day_type == DayType.WORKING_DAY][:5]
     for record in wfh_days:
         record.entries.append(WorkEntry(WorkplaceType.WFH, None, None, Duration(480), "Work"))
-    stats, balances = calculate_month_stats(YEAR, MONTH, records, today=date(YEAR, MONTH, 30))
+    stats, balances = calculate_month_stats(YEAR, MONTH, records, now=_noon(date(YEAR, MONTH, 30)))
     # 5 days x 8h WFH = 2400 min, capped at 1980 quota
     last_day = max(balances)
     # expected: total required = 22*480; worked counted = min(2400, 1980)
@@ -79,7 +83,7 @@ def test_paid_leave_reduces_required_but_not_quota() -> None:
     working = [r for r in records if r.day_type == DayType.WORKING_DAY]
     working[0].day_type = DayType.PAID_LEAVE
     working[1].day_type = DayType.HALF_DAY_PAID_LEAVE
-    stats, _ = calculate_month_stats(YEAR, MONTH, records, today=date(YEAR, MONTH, 1))
+    stats, _ = calculate_month_stats(YEAR, MONTH, records, now=_noon(date(YEAR, MONTH, 1)))
     assert stats.paid_leave_days == 1.5
     assert stats.total_required_hours == (22 - 1.5) * 8
     # quota stays calendar-based
@@ -90,7 +94,7 @@ def test_unpaid_leave_keeps_hours_due() -> None:
     records = generate_month_calendar(YEAR, MONTH)
     working = [r for r in records if r.day_type == DayType.WORKING_DAY]
     working[0].day_type = DayType.UNPAID_LEAVE
-    stats, _ = calculate_month_stats(YEAR, MONTH, records, today=date(YEAR, MONTH, 1))
+    stats, _ = calculate_month_stats(YEAR, MONTH, records, now=_noon(date(YEAR, MONTH, 1)))
     assert stats.paid_leave_days == 0
     assert stats.total_required_hours == 22 * 8
 
@@ -98,7 +102,7 @@ def test_unpaid_leave_keeps_hours_due() -> None:
 def test_half_day_leave_expects_half_day_work() -> None:
     record = _work_day(1, office_minutes=240)
     record.day_type = DayType.HALF_DAY_PAID_LEAVE
-    _, balances = calculate_month_stats(YEAR, MONTH, [record], today=date(YEAR, MONTH, 1))
+    _, balances = calculate_month_stats(YEAR, MONTH, [record], now=_noon(date(YEAR, MONTH, 1)))
     assert balances[date(YEAR, MONTH, 1)] == 0  # 4h worked vs 4h expected
 
 
@@ -146,7 +150,7 @@ def test_full_month_plan_reaches_neutral_eom() -> None:
         if r.day_type == DayType.WORKING_DAY
     ]
     merged = merge_actual_and_planned([], planned, YEAR, MONTH, today=date(YEAR, 5, 31))
-    stats, balances = calculate_month_stats(YEAR, MONTH, merged, today=today)
+    stats, balances = calculate_month_stats(YEAR, MONTH, merged, now=_noon(today))
     assert balances[max(balances)] == 0
     assert stats.total_deficit == 0
     assert stats.wfh_over_quota == 0
@@ -157,7 +161,7 @@ def test_today_projects_to_default_for_planned_totals() -> None:
     # assume the 8h working day, but the running balance reflects actual 3h.
     today = date(YEAR, MONTH, 1)
     records = [_work_day(1, office_minutes=180)]
-    stats, balances = calculate_month_stats(YEAR, MONTH, records, today=today, planned_days=[])
+    stats, balances = calculate_month_stats(YEAR, MONTH, records, now=_noon(today), planned_days=[])
     # Projected "Planned" office total = 8h, not the 3h clocked
     assert stats.total_office_hours == 8.0
     # Balance to date stays on actual: 3h worked - 8h expected = -5h
@@ -169,7 +173,9 @@ def test_today_projects_to_plan_split() -> None:
     today = date(YEAR, MONTH, 1)
     records = [_work_day(1, office_minutes=60)]
     planned = [PlannedDay(date=today, office_minutes=390, remote_minutes=90)]
-    stats, balances = calculate_month_stats(YEAR, MONTH, records, today=today, planned_days=planned)
+    stats, balances = calculate_month_stats(
+        YEAR, MONTH, records, now=_noon(today), planned_days=planned
+    )
     assert stats.total_office_hours == 6.5
     assert stats.total_wfh_hours == 1.5
     # Balance still on actual clocked: 1h - 8h = -7h
@@ -179,7 +185,7 @@ def test_today_projects_to_plan_split() -> None:
 def test_today_projection_keeps_actual_when_already_over_plan() -> None:
     today = date(YEAR, MONTH, 1)
     records = [_work_day(1, office_minutes=600)]  # 10h, already past the 8h default
-    stats, _ = calculate_month_stats(YEAR, MONTH, records, today=today, planned_days=[])
+    stats, _ = calculate_month_stats(YEAR, MONTH, records, now=_noon(today), planned_days=[])
     assert stats.total_office_hours == 10.0
 
 
@@ -191,7 +197,7 @@ def test_over_quota_wfh_excluded_from_eom_surplus() -> None:
     for r in working:
         r.entries.append(WorkEntry(WorkplaceType.OFFICE, None, None, Duration(480), "Work"))
         r.entries.append(WorkEntry(WorkplaceType.WFH, None, None, Duration(120), "Work"))
-    stats, _ = calculate_month_stats(YEAR, MONTH, records, today=date(YEAR, MONTH, 30))
+    stats, _ = calculate_month_stats(YEAR, MONTH, records, now=_noon(date(YEAR, MONTH, 30)))
     # Office alone (22*8h) already meets the 176h required; WFH (22*2h=44h) is all
     # above the office requirement and only counts up to the 33h quota.
     assert stats.actual_wfh_hours == 44.0
@@ -209,7 +215,7 @@ def test_leave_at_ignores_over_quota_wfh() -> None:
         r.entries.append(WorkEntry(WorkplaceType.WFH, None, None, Duration(120), "Work"))
     today = working[-1].date
     working[-1].entries.append(WorkEntry(WorkplaceType.WFH, None, None, Duration(480), "Work"))
-    stats, _ = calculate_month_stats(YEAR, MONTH, records, today=today)
+    stats, _ = calculate_month_stats(YEAR, MONTH, records, now=_noon(today))
     # Today's 8h WFH is over quota -> contributes nothing, so a full day is still owed.
     assert stats.suggested_clockout_time not in (None, "Done ✓")
 
@@ -233,12 +239,12 @@ def test_leave_at_not_done_while_office_below_floor() -> None:
     result = _suggested_clockout(
         [prior, today_record],
         daily_balances,
-        today,
+        _noon(today),
         hours_per_day=8,
         total_wfh_quota_minutes=33 * 60,
         office_required_minutes=office_required_minutes,
     )
-    assert result not in (None, "Done ✓")  # ~1h02m of office still owed today
+    assert result == "13:02"
 
 
 def test_leave_at_uses_server_summary_for_office_floor() -> None:
@@ -257,20 +263,20 @@ def test_leave_at_uses_server_summary_for_office_floor() -> None:
     result = _suggested_clockout(
         [prior, today_record],
         {yesterday: 480},
-        today,
+        _noon(today),
         hours_per_day=8,
         total_wfh_quota_minutes=33 * 60,
         office_required_minutes=8580,
         server_summary=summary,
     )
-    assert result not in (None, "Done ✓")
+    assert result == "13:02"
     # Once the server summary shows the floor met, it is genuinely Done.
     summary_met = ServerSummary(required_on_site_minutes=8580, on_site_minutes=8600)
     assert (
         _suggested_clockout(
             [prior, today_record],
             {yesterday: 480},
-            today,
+            _noon(today),
             hours_per_day=8,
             total_wfh_quota_minutes=33 * 60,
             office_required_minutes=8580,
@@ -299,7 +305,7 @@ def test_leave_at_credits_open_office_session_to_floor() -> None:
     assert _suggested_clockout(
         [prior, today_record],
         {yesterday: 480},
-        today,
+        _noon(today),
         hours_per_day=8,
         total_wfh_quota_minutes=33 * 60,
         office_required_minutes=8580,
@@ -310,7 +316,7 @@ def test_leave_at_credits_open_office_session_to_floor() -> None:
         _suggested_clockout(
             [prior, today_record],
             {yesterday: 480},
-            today,
+            _noon(today),
             hours_per_day=8,
             total_wfh_quota_minutes=33 * 60,
             office_required_minutes=8580,
@@ -334,7 +340,7 @@ def test_leave_at_done_when_office_floor_met() -> None:
     result = _suggested_clockout(
         [prior, today_record],
         {yesterday: 480},
-        today,
+        _noon(today),
         hours_per_day=8,
         total_wfh_quota_minutes=33 * 60,
         office_required_minutes=143 * 60,
@@ -350,7 +356,7 @@ def test_server_summary_discrepancy_flagged() -> None:
         remote_budget_minutes=22 * 60,
     )
     stats, _ = calculate_month_stats(
-        YEAR, MONTH, records, today=date(YEAR, MONTH, 1), server_summary=summary
+        YEAR, MONTH, records, now=_noon(date(YEAR, MONTH, 1)), server_summary=summary
     )
     assert len(stats.discrepancies) == 1
     assert "WFH quota mismatch" in stats.discrepancies[0]
@@ -363,6 +369,6 @@ def test_server_summary_agreement_no_flags() -> None:
         remote_budget_minutes=(22 * 90),
     )
     stats, _ = calculate_month_stats(
-        YEAR, MONTH, records, today=date(YEAR, MONTH, 1), server_summary=summary
+        YEAR, MONTH, records, now=_noon(date(YEAR, MONTH, 1)), server_summary=summary
     )
     assert stats.discrepancies == []
