@@ -8,6 +8,7 @@ resulting ``prs_cli_`` bearer token is kept (encrypted) per user in
 ``'legacy'`` placeholder and claimed by the seeded user on startup.
 """
 
+import contextlib
 import os
 import sqlite3
 import uuid
@@ -100,6 +101,8 @@ class Store(Protocol):
 
     def delete_planned_day(self, user_id: str, target_date: date) -> None: ...
 
+    def ping(self) -> None: ...
+
 
 def create_database() -> Store:
     """Postgres when DB_HOST is set in the environment, SQLite otherwise."""
@@ -158,6 +161,10 @@ class SqliteStore:
         self.db_path = db_path
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_db()
+
+    def ping(self) -> None:
+        with contextlib.closing(sqlite3.connect(self.db_path)) as conn:
+            conn.execute("SELECT 1")
 
     def _init_db(self) -> None:
         with sqlite3.connect(self.db_path) as conn:
@@ -379,6 +386,10 @@ class PostgresStore:
             host=host, dbname=dbname, user=user, password=password
         )
         self._init_db()
+
+    def ping(self) -> None:
+        with contextlib.closing(self._connect()) as conn, conn.cursor() as cur:
+            cur.execute("SELECT 1")
 
     def _init_db(self) -> None:
         with self._connect() as conn, conn.cursor() as cur:

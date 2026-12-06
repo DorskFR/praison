@@ -7,6 +7,7 @@ deployment; new users just log in through the web form).
 """
 
 import logging
+import logging.config
 import os
 import sys
 
@@ -14,6 +15,7 @@ import uvicorn
 
 from praison.config import Config
 from praison.database import Store, create_database
+from praison.logfmt import log_config
 from praison.praise.session import force_ipv4, normalize_url
 
 logger = logging.getLogger(__name__)
@@ -71,13 +73,8 @@ def main() -> None:
         configure()
         return
 
-    # Configure the root logger so praison.* logs are emitted (uvicorn only
-    # configures its own loggers). LOG_LEVEL=DEBUG surfaces the per-fetch
-    # cookie-reuse traffic; INFO (default) still shows logins and reuse.
-    logging.basicConfig(
-        level=os.environ.get("LOG_LEVEL", "INFO").upper(),
-        format="%(asctime)s %(levelname)s %(name)s %(message)s",
-    )
+    logging_config = log_config(os.environ.get("LOG_LEVEL", "INFO").upper())
+    logging.config.dictConfig(logging_config)
 
     if os.environ.get("PRAISON_FORCE_IPV4", "").strip().lower() in ("1", "true", "yes"):
         force_ipv4()
@@ -86,9 +83,8 @@ def main() -> None:
 
     db = create_database()
     _seed_legacy_user(db)
-    # 24601 — Jean Valjean's prisoner number. Override with PORT if it clashes.
     port = int(os.environ.get("PORT", "24601"))
-    uvicorn.run(create_app(db=db), host="0.0.0.0", port=port)  # noqa: S104
+    uvicorn.run(create_app(db=db), host="0.0.0.0", port=port, log_config=logging_config)  # noqa: S104
 
 
 if __name__ == "__main__":

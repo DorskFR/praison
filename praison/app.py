@@ -4,7 +4,6 @@ import contextlib
 import logging
 import os
 import threading
-import time
 from collections import defaultdict, deque
 from dataclasses import dataclass, replace
 from datetime import date, datetime
@@ -12,12 +11,13 @@ from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, Form, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
 from praison.calculator import calculate_month_stats, merge_actual_and_planned
+from praison.clock import Clock, SystemClock
 from praison.crypto import decrypt, encrypt, session_secret
 from praison.database import Store, create_database
 from praison.duration import JST, Duration
@@ -96,17 +96,18 @@ def _https_only() -> bool:
     )
 
 
-class _LoginRateLimiter:
+class LoginRateLimiter:
     """Fixed-window per-IP throttle for the login endpoint."""
 
-    def __init__(self, max_attempts: int, window_seconds: int) -> None:
+    def __init__(self, max_attempts: int, window_seconds: int, clock: Clock) -> None:
+        self._clock = clock
         self._max = max_attempts
         self._window = window_seconds
         self._lock = threading.Lock()
         self._hits: dict[str, deque[float]] = defaultdict(deque)
 
     def allow(self, client: str) -> bool:
-        now = time.time()
+        now = self._clock.now().timestamp()
         with self._lock:
             hits = self._hits[client]
             while hits and now - hits[0] > self._window:
@@ -134,8 +135,9 @@ class _NotAuthenticatedError(Exception):
 class PraiseCache:
     """Per-user server-side cache of Praise timesheets so page loads never block."""
 
-    def __init__(self, db: Store) -> None:
+    def __init__(self, db: Store, clock: Clock) -> None:
         self._db = db
+        self._clock = clock
         self._lock = threading.Lock()
         self._months: dict[tuple[str, int, int], CachedMonth] = {}
         self._location_categories: dict[str, dict[str, str]] = {}
@@ -162,13 +164,14 @@ class PraiseCache:
         self, user: User, year: int, month: int, *, force: bool = False
     ) -> CachedMonth | None:
         key = (user.id, year, month)
+        now = self._clock.now().timestamp()
         with self._lock:
             cached = self._months.get(key)
-            if cached and not force and time.time() - cached.fetched_at < CACHE_TTL_SECONDS:
+            if cached and not force and now - cached.fetched_at < CACHE_TTL_SECONDS:
                 return cached
             # Rate-limit manual refreshes: a forced refetch within the minimum
             # interval just returns the existing data.
-            if cached and force and time.time() - cached.fetched_at < REFRESH_MIN_INTERVAL_SECONDS:
+            if cached and force and now - cached.fetched_at < REFRESH_MIN_INTERVAL_SECONDS:
                 return cached
         try:
             fresh = self._fetch(user, year, month)
@@ -196,6 +199,7 @@ class PraiseCache:
             token = decrypt(enc)
         except Exception as exc:
             raise PraiseTokenExpiredError("stored token could not be decrypted") from exc
+        now = self._clock.now()
         with PraiseSession(user.praise_url, token) as praise:
             if user.id not in self._location_categories:
                 try:
@@ -216,12 +220,13 @@ class PraiseCache:
         records = parse_timesheet(
             data,
             location_categories=self._location_categories[user.id],
+            now=now,
             hours_per_day=user.hours_per_day,
         )
         return CachedMonth(
             records=records,
             summary=parse_summary(data),
-            fetched_at=time.time(),
+            fetched_at=now.timestamp(),
             open_session=open_session,
         )
 
@@ -232,7 +237,7 @@ def _month_nav(year: int, month: int) -> dict[str, Any]:
     return {"prev": (prev_y, prev_m), "next": (next_y, next_m)}
 
 
-def create_app(db: Store | None = None) -> FastAPI:
+def create_app(db: Store | None = None, clock: Clock | None = None) -> FastAPI:
     app = FastAPI(title="praison")
     app.add_middleware(
         SessionMiddleware,
@@ -254,12 +259,14 @@ def create_app(db: Store | None = None) -> FastAPI:
         return response
 
     db = db or create_database()
-    cache = PraiseCache(db)
-    login_limiter = _LoginRateLimiter(LOGIN_MAX_ATTEMPTS, LOGIN_WINDOW_SECONDS)
+    clock = clock or SystemClock()
+    cache = PraiseCache(db, clock)
+    login_limiter = LoginRateLimiter(LOGIN_MAX_ATTEMPTS, LOGIN_WINDOW_SECONDS, clock)
+    version = _app_version()
     templates = Jinja2Templates(directory=_TEMPLATES_DIR)
     templates.env.filters["dur"] = lambda minutes: str(Duration(int(minutes)))
     templates.env.filters["hours"] = lambda h: str(Duration(round(h * 60)))
-    templates.env.globals["app_version"] = _app_version()
+    templates.env.globals["app_version"] = version
 
     app.mount("/static", StaticFiles(directory=_TEMPLATES_DIR / "static"), name="static")
 
@@ -286,7 +293,7 @@ def create_app(db: Store | None = None) -> FastAPI:
         *,
         force: bool = False,
     ) -> dict[str, Any]:
-        now = datetime.now(JST)
+        now = clock.now()
         today = now.date()
         cached = cache.get_month(user, year, month, force=force)
         actual_records = cached.records if cached else []
@@ -324,7 +331,7 @@ def create_app(db: Store | None = None) -> FastAPI:
             year,
             month,
             merged,
-            today=today,
+            now=now,
             hours_per_day=user.hours_per_day,
             wfh_hours_per_day=user.wfh_hours_per_business_day,
             server_summary=summary,
@@ -488,7 +495,7 @@ def create_app(db: Store | None = None) -> FastAPI:
         year: int | None = None,
         month: int | None = None,
     ) -> HTMLResponse:
-        now = datetime.now(JST)
+        now = clock.now()
         return templates.TemplateResponse(
             request,
             "_settings_form.html",
@@ -538,7 +545,7 @@ def create_app(db: Store | None = None) -> FastAPI:
 
     @app.get("/", response_class=HTMLResponse)
     def index(user: Annotated[User, Depends(require_user)]) -> RedirectResponse:  # noqa: ARG001
-        now = datetime.now(JST)
+        now = clock.now()
         return RedirectResponse(f"/month/{now.year}/{now.month}")
 
     @app.get("/month/{year}/{month}", response_class=HTMLResponse)
@@ -634,9 +641,18 @@ def create_app(db: Store | None = None) -> FastAPI:
             month_context(request, user, target.year, target.month),
         )
 
-    @app.get("/health")
-    def health() -> dict[str, str]:
-        return {"status": "ok"}
+    @app.get("/healthz")
+    def healthz() -> Response:
+        try:
+            db.ping()
+        except Exception:
+            logger.exception("database ping failed")
+            return JSONResponse({"status": "database unreachable"}, status_code=503)
+        return JSONResponse({"status": "ok"})
+
+    @app.get("/version")
+    def version_info() -> dict[str, str]:
+        return {"version": version}
 
     return app
 

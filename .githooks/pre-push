@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+uv run python -m mypy --cache-dir .cache/mypy_cache ./praison ./tests ./scripts
+uv run python -m pytest --rootdir=. -o cache_dir=.cache/pytest_cache -q ./tests

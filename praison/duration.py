@@ -1,6 +1,5 @@
 """Duration handling utilities."""
 
-from datetime import datetime
 from zoneinfo import ZoneInfo
 
 JST = ZoneInfo("Asia/Tokyo")
@@ -17,11 +16,6 @@ class Duration:
         hours, minutes = duration.split(":")
         total_minutes = 60 * int(hours) + int(minutes)
         return cls(total_minutes)
-
-    @classmethod
-    def now(cls, tz: ZoneInfo = JST) -> "Duration":
-        """Get the current time of day as a Duration."""
-        return cls.parse(datetime.now(tz).strftime("%H:%M"))
 
     def __init__(self, minutes: int = 0) -> None:
         self.minutes: int = minutes

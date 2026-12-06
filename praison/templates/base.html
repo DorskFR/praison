@@ -3,13 +3,26 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#14161a">
   <title>praison</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+  <link rel="manifest" href="/static/manifest.webmanifest">
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/app.js"></script>
   <script src="/static/htmx.min.js"></script>
 </head>
 <body>
   <main>
+    <div class="app-bar">
+      <a class="brand" href="/">
+        <img src="/static/favicon.svg" width="28" height="28" alt="">
+        <span class="brand-text">
+          <span class="brand-name">praison</span>
+          <span class="version" title="Server version">v{{ app_version }}</span>
+        </span>
+      </a>
+    </div>
     {% block content %}{% endblock %}
   </main>
 </body>

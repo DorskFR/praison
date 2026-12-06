@@ -9,3 +9,4 @@ venv/
 
 # Private agent config — contains homelab/infra details, never publish
 .claude/
+tmp/
