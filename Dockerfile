@@ -1,4 +1,6 @@
-FROM ghcr.io/dorskfr/base-python:3.14@sha256:40f4fa44d7b1ed3969c1c21f000e8279173d3c61374e08d4749f43142c165567 AS builder
+FROM ghcr.io/dorskfr/base-python:3.14@sha256:62f23b178e49fb0db739ca3918306de40365d89c7575bd917c245483eb48f929 AS builder
+# The base defaults to 65532; build steps write /app and chown /data as root.
+USER root
 
 COPY --from=ghcr.io/astral-sh/uv:0.13.10@sha256:a3ea1357342c1a4bf9a0c53a3deb1b55379aefa037338d8113d5771efa01774f /uv /usr/local/bin/uv
 
@@ -12,7 +14,8 @@ RUN uv sync --frozen --no-dev --no-install-project --no-editable
 COPY praison ./praison
 RUN uv sync --frozen --no-dev --no-editable
 
-FROM ghcr.io/dorskfr/base-python:3.14@sha256:40f4fa44d7b1ed3969c1c21f000e8279173d3c61374e08d4749f43142c165567
+FROM ghcr.io/dorskfr/base-python:3.14@sha256:62f23b178e49fb0db739ca3918306de40365d89c7575bd917c245483eb48f929
+USER root
 
 COPY --from=builder /app/.venv /app/.venv
 RUN mkdir /data && chown 65532:65532 /data
