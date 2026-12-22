@@ -36,6 +36,7 @@ from praison.models import (  # noqa: E402
     WorkEntry,
     WorkplaceType,
 )
+from praison.praise.session import CliLoginStart  # noqa: E402
 
 NOW = datetime(2026, 6, 17, 14, 30, tzinfo=JST)
 HOURS_PER_DAY = 8
@@ -85,6 +86,12 @@ def _fetch(_self: app_mod.PraiseCache, _user: User, year: int, month: int) -> ap
     return _month(year, month)
 
 
+def _start_login(base_url: str) -> CliLoginStart:
+    """A sign-in that waits for an approval nobody gives."""
+    page = "https://praise.example.com/cli/authorize"
+    return CliLoginStart(base_url, "demo", "WXYZ1234", page, "2099-01-01T00:00:00Z", 5)
+
+
 def main() -> None:
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 24601
     store = SqliteStore(DATA_DIR / "planning.db")
@@ -96,6 +103,8 @@ def main() -> None:
         user.id, PlannedDay(date(2026, 6, 26), 0, 0, is_paid_leave=True, note="Long weekend")
     )
     setattr(app_mod.PraiseCache, "_fetch", _fetch)  # noqa: B010
+    setattr(app_mod, "start_cli_login", _start_login)  # noqa: B010
+    setattr(app_mod, "poll_cli_token", lambda _url, _code: None)  # noqa: B010
     app = app_mod.create_app(db=store, clock=FakeClock(NOW))
 
     @app.get("/demo-login")

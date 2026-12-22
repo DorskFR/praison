@@ -43,6 +43,8 @@ class SessionOut(BaseModel):
     needs_reauth: bool
     praise_url: str | None
     praise_email: str | None
+    # The server's day, in Japan.
+    today: date
 
 
 class LoginIn(BaseModel):
@@ -217,6 +219,7 @@ def month_out(data: dict[str, Any]) -> MonthOut:
 class Actions:
     """What the API shares with the HTML pages."""
 
+    today: Callable[[], date]
     session_user: Callable[[Request], User | None]
     month_data: Callable[..., dict[str, Any]]
     start_login: Callable[[Request, str], LoginStarted]
@@ -248,6 +251,7 @@ def create_api(db: Store, actions: Actions) -> APIRouter:
             needs_reauth=user is not None and db.get_praise_token(user.id) is None,
             praise_url=user.praise_url if user else None,
             praise_email=user.praise_email if user else None,
+            today=actions.today(),
         )
 
     @api.post("/login")
