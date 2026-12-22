@@ -10,7 +10,11 @@ for (const [theme, width, height, name] of [
   ["dark", 800, 900, "hero-dark"],
   ["light", 800, 900, "hero-light"],
 ]) {
-  const page = await browser.newPage({ viewport: { width, height }, colorScheme: theme });
+  const page = await browser.newPage({ viewport: { width, height } });
+  await page.addInitScript(
+    (mode) => localStorage.setItem("tsumikit-theme", JSON.stringify({ mode, light: "light", dark: "dark" })),
+    theme,
+  );
   await page.goto(`${base}/demo-login`);
   await page.waitForSelector("table tbody tr");
   const overflow = await page.evaluate(
