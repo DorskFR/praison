@@ -30,7 +30,7 @@ make screenshots DEMO_PORT=24699
 
 ## Hooks
 
-`.githooks/pre-commit` runs ruff on staged files; `.githooks/pre-push` runs ruff and mypy; `make gate` runs those, the tests and the checks of the web UI, as CI does.
+`.githooks/pre-commit` runs ruff on staged files; `.githooks/pre-push` runs mypy, the tests and the checks of the web UI.
 
 ## Image scan
 

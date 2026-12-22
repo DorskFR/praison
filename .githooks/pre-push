@@ -1,3 +1,8 @@
 #!/bin/sh
 set -eu
-make --silent lint
+uv run python -m mypy --cache-dir .cache/mypy_cache ./praison ./tests ./scripts
+uv run python -m pytest --rootdir=. -o cache_dir=.cache/pytest_cache -q ./tests
+cd web
+npm run --silent check
+npm run --silent lint
+npm run --silent test
