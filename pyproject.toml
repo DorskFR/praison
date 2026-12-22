@@ -1,6 +1,6 @@
 [project]
 name = "praison"
-version = "0.7.1"
+version = "0.8.0"
 description = "Plans office, WFH and leave days on top of a Praise time-tracking account and projects the month's hours."
 authors = [
     { name = "DorskFR", email = "dorsk.dev@gmail.com" }
@@ -8,8 +8,6 @@ authors = [
 dependencies = [
     "fastapi>=0.115.0",
     "uvicorn>=0.34.0",
-    "jinja2>=3.1.0",
-    "python-multipart>=0.0.20",
     "requests>=2.32.3",
     "jpholiday>=0.1.10",
     "psycopg2-binary>=2.9.10",

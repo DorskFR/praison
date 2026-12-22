@@ -46,6 +46,7 @@ docker run -d -p 24601:24601 -v praison-data:/data ghcr.io/dorskfr/praison:lates
 | `PRAISON_ALLOWED_PRAISE_URLS` | unset (any) | Comma-separated Praise hosts accepted at sign-in |
 | `PRAISON_HTTPS_ONLY` | `true` | `Secure` flag on the session cookie |
 | `PRAISON_SECRET_KEY` | generated in `/data` | Key that encrypts stored Praise tokens |
+| `PRAISON_FEEDBACK_URL` | unset | [hmm](https://github.com/DorskFR/hmm) server for the feedback panel; no panel when unset |
 | `PORT` | `24601` | Listen port |
 | `LOG_LEVEL` | `INFO` | Log level; logs are logfmt on stderr |
 
@@ -62,6 +63,7 @@ docker run -d -p 24601:24601 -v praison-data:/data ghcr.io/dorskfr/praison:lates
 git clone https://github.com/DorskFR/praison && cd praison
 make setup
 make test lint
+make web/build
 make run          # http://localhost:24601
 ```
 

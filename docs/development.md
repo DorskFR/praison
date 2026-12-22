@@ -2,7 +2,7 @@
 
 ## Demo server
 
-`make demo` runs the app on seeded data: a fixed clock (2026-06-17 14:30 JST), a generated Praise month and a few planned days. Nothing reaches a Praise server.
+`make demo` builds the web UI and runs the app on seeded data: a fixed clock (2026-06-17 14:30 JST), a generated Praise month and a few planned days. Nothing reaches a Praise server.
 
 ```sh
 make demo DEMO_PORT=24699
@@ -11,7 +11,7 @@ make demo DEMO_PORT=24699
 
 ## Web UI
 
-`web/` is the SvelteKit UI that replaces the HTML pages. It talks to the server under `/api`; Vite passes those calls on.
+`web/` is a SvelteKit app. The server sends its build (`web/build`, or `PRAISON_WEB_DIR`) for every address that is not under `/api`. For live reload, run Vite next to the server; it passes the API calls on.
 
 ```sh
 make demo DEMO_PORT=24699

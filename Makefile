@@ -48,7 +48,10 @@ docker/release: docker/build docker/push
 docker/run:
 	docker compose up --build
 
-demo:
+web/build:
+	cd web && npm ci && npm run build
+
+demo: web/build
 	$(PYTHON) scripts/demo.py $(DEMO_PORT)
 
 screenshots:

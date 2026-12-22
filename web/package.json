@@ -27,6 +27,7 @@
 		"vitest": "^4.1.10"
 	},
 	"dependencies": {
+		"@dorsk/hmm": "^0.14.0",
 		"@dorsk/tsumikit": "^0.122.3"
 	}
 }
