@@ -9,6 +9,16 @@ make demo DEMO_PORT=24699
 # sign in: http://127.0.0.1:24699/demo-login
 ```
 
+## Web UI
+
+`web/` is the SvelteKit UI that replaces the HTML pages. It talks to the server under `/api`; Vite passes those calls on.
+
+```sh
+make demo DEMO_PORT=24699
+cd web && npm ci && PRAISON_SERVER=http://127.0.0.1:24699 npm run dev
+# sign in: http://localhost:5173/demo-login, then open http://localhost:5173
+```
+
 ## Screenshots
 
 The README images come from the demo server, captured with Playwright:
@@ -20,7 +30,7 @@ make screenshots DEMO_PORT=24699
 
 ## Hooks
 
-`.githooks/pre-commit` runs ruff on staged files; `.githooks/pre-push` runs mypy and the tests.
+`.githooks/pre-commit` runs ruff on staged files; `.githooks/pre-push` runs mypy, the tests and the checks of the web UI.
 
 ## Image scan
 

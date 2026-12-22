@@ -458,7 +458,17 @@ def create_app(db: Store | None = None, clock: Clock | None = None) -> FastAPI:
         request.session.clear()
 
     app.include_router(
-        create_api(db, Actions(session_user, month_data, start_login, poll_login, end_session))
+        create_api(
+            db,
+            Actions(
+                lambda: clock.now().date(),
+                session_user,
+                month_data,
+                start_login,
+                poll_login,
+                end_session,
+            ),
+        )
     )
 
     def _has_valid_token(request: Request) -> bool:

@@ -98,6 +98,7 @@ def test_the_device_flow_signs_in_and_logout_ends_it(
         "needs_reauth": False,
         "praise_url": URL,
         "praise_email": "user@example.com",
+        "today": "2026-06-17",
     }
 
     revoked: list[str] = []
