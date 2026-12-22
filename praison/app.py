@@ -16,6 +16,14 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
+from praison.api import (
+    Actions,
+    LoginFailedError,
+    LoginStarted,
+    create_api,
+    parse_hours_to_minutes,
+    planned_day,
+)
 from praison.calculator import calculate_month_stats, merge_actual_and_planned
 from praison.clock import Clock, SystemClock
 from praison.crypto import decrypt, encrypt, session_secret
@@ -26,7 +34,7 @@ from praison.errors import (
     PraiseTokenExpiredError,
     PraiseUrlNotAllowedError,
 )
-from praison.models import DayRecord, DayType, MonthStats, PlannedDay, ServerSummary, User
+from praison.models import DayRecord, DayType, MonthStats, ServerSummary, User
 from praison.parser import (
     build_location_categories,
     parse_open_session,
@@ -270,13 +278,15 @@ def create_app(db: Store | None = None, clock: Clock | None = None) -> FastAPI:
 
     app.mount("/static", StaticFiles(directory=_TEMPLATES_DIR / "static"), name="static")
 
-    def require_user(request: Request) -> User:
+    def session_user(request: Request) -> User | None:
         user_id = request.session.get("user_id")
-        if user_id:
-            user = db.get_user_by_id(user_id)
-            if user:
-                return user
-        raise _NotAuthenticatedError
+        return db.get_user_by_id(user_id) if user_id else None
+
+    def require_user(request: Request) -> User:
+        user = session_user(request)
+        if user is None:
+            raise _NotAuthenticatedError
+        return user
 
     @app.exception_handler(_NotAuthenticatedError)
     async def _redirect_to_login(request: Request, exc: _NotAuthenticatedError) -> Response:  # noqa: ARG001
@@ -285,8 +295,7 @@ def create_app(db: Store | None = None, clock: Clock | None = None) -> FastAPI:
             return Response(status_code=204, headers={"HX-Redirect": "/login"})
         return RedirectResponse("/login", status_code=303)
 
-    def month_context(
-        request: Request,
+    def month_data(
         user: User,
         year: int,
         month: int,
@@ -339,18 +348,15 @@ def create_app(db: Store | None = None, clock: Clock | None = None) -> FastAPI:
             live_office_minutes=live_office_minutes,
             live_remote_minutes=live_remote_minutes,
         )
-        planned_dates = {p.date for p in planned}
         return {
-            "request": request,
             "year": year,
             "month": month,
             "today": today,
             "records": merged,
             "stats": stats,
             "daily_balances": daily_balances,
-            "planned_dates": planned_dates,
+            "planned": planned,
             "summary": summary,
-            "nav": _month_nav(year, month),
             "needs_reauth": cache.needs_reauth(user.id),
             "fetch_error": cache.last_error(user.id),
             "fetched_at": (
@@ -358,9 +364,102 @@ def create_app(db: Store | None = None, clock: Clock | None = None) -> FastAPI:
                 if cached
                 else None
             ),
+        }
+
+    def month_context(
+        request: Request, user: User, year: int, month: int, *, force: bool = False
+    ) -> dict[str, Any]:
+        data = month_data(user, year, month, force=force)
+        return {
+            **data,
+            "request": request,
+            "planned_dates": {p.date for p in data["planned"]},
+            "nav": _month_nav(year, month),
             "DayType": DayType,
             "MonthStats": MonthStats,
         }
+
+    def start_login(request: Request, praise_url: str) -> LoginStarted:
+        client = request.client.host if request.client else "unknown"
+        if not login_limiter.allow(client):
+            raise LoginFailedError("Too many attempts. Please wait and try again.", status=429)
+        url = normalize_url(praise_url)
+        try:
+            assert_praise_url_allowed(url)
+        except PraiseUrlNotAllowedError as exc:
+            raise LoginFailedError("That Praise server is not permitted here.") from exc
+        try:
+            start = start_cli_login(url)
+        except Exception as exc:
+            logger.warning("cli/start failed for %s: %s", url, exc)
+            raise LoginFailedError("Could not reach that Praise server.") from exc
+        request.session["pending_login"] = {
+            "base_url": start.base_url,
+            "device_code": start.device_code,
+            "expires_at": start.expires_at,
+        }
+        code = start.user_code
+        return LoginStarted(
+            verification_url=start.verification_url,
+            user_code=f"{code[:4]}-{code[4:]}" if len(code) >= 8 else code,
+            interval_seconds=start.interval_seconds,
+        )
+
+    def poll_login(request: Request) -> bool:
+        """True once Praise has granted the pending sign-in and the session is the user's."""
+        pending = request.session.get("pending_login")
+        if not pending:
+            raise LoginFailedError("No sign-in is in progress.", status=409)
+        base_url = pending["base_url"]
+        try:
+            token = poll_cli_token(base_url, pending["device_code"])
+        except PraiseCliLoginError as exc:
+            request.session.pop("pending_login", None)
+            raise LoginFailedError(str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001 - transient; let the poller keep trying
+            logger.info("cli/token poll error (will retry): %s", exc)
+            return False
+        if token is None:
+            return False
+        try:
+            email = str(fetch_me(base_url, token)["email"]).strip()
+        except Exception as exc:
+            logger.warning("fetch_me failed after token grant: %s", exc)
+            request.session.pop("pending_login", None)
+            raise LoginFailedError("Praise authorization failed. Please try again.") from exc
+
+        user = db.get_user_by_identity(base_url, email)
+        if user is None:
+            user = db.create_user(
+                base_url,
+                email,
+                hours_per_day=DEFAULT_HOURS_PER_DAY,
+                wfh_hours_per_business_day=DEFAULT_WFH_PER_BUSINESS_DAY,
+            )
+        else:
+            db.update_login(user.id)
+        db.save_praise_token(user.id, encrypt(token))
+        request.session.pop("pending_login", None)
+        request.session["user_id"] = user.id
+        return True
+
+    def end_session(request: Request) -> None:
+        """Best-effort revoke the Praise token, then forget it and the session."""
+        user_id = request.session.get("user_id")
+        if user_id:
+            enc = db.get_praise_token(user_id)
+            if enc:
+                user = db.get_user_by_id(user_id)
+                with contextlib.suppress(Exception):
+                    if user:
+                        logout_token(user.praise_url, decrypt(enc))
+                db.delete_praise_token(user_id)
+            cache.clear_user(user_id)
+        request.session.clear()
+
+    app.include_router(
+        create_api(db, Actions(session_user, month_data, start_login, poll_login, end_session))
+    )
 
     def _has_valid_token(request: Request) -> bool:
         user_id = request.session.get("user_id")
@@ -398,94 +497,35 @@ def create_app(db: Store | None = None, clock: Clock | None = None) -> FastAPI:
         request: Request,
         praise_url: Annotated[str, Form()],
     ) -> Response:
-        client = request.client.host if request.client else "unknown"
-        if not login_limiter.allow(client):
-            return _login_card(
-                request, error="Too many attempts. Please wait and try again.", status=429
-            )
-        url = normalize_url(praise_url)
         try:
-            assert_praise_url_allowed(url)
-        except PraiseUrlNotAllowedError:
-            return _login_card(request, error="That Praise server is not permitted here.")
-        try:
-            start = start_cli_login(url)
-        except Exception as exc:  # noqa: BLE001 - surface connection issues to the user
-            logger.warning("cli/start failed for %s: %s", url, exc)
-            return _login_card(request, error="Could not reach that Praise server.")
-
-        request.session["pending_login"] = {
-            "base_url": start.base_url,
-            "device_code": start.device_code,
-            "expires_at": start.expires_at,
-        }
-        user_code = start.user_code
-        formatted = f"{user_code[:4]}-{user_code[4:]}" if len(user_code) >= 8 else user_code
+            started = start_login(request, praise_url)
+        except LoginFailedError as exc:
+            return _login_card(request, error=str(exc), status=429 if exc.status == 429 else 200)
         return templates.TemplateResponse(
             request,
             "_login_waiting.html",
             {
                 "request": request,
-                "verification_url": start.verification_url,
-                "user_code": formatted,
-                "interval": start.interval_seconds,
+                "verification_url": started.verification_url,
+                "user_code": started.user_code,
+                "interval": started.interval_seconds,
             },
         )
 
     @app.get("/login/poll", response_class=HTMLResponse)
     def login_poll(request: Request) -> Response:
-        pending = request.session.get("pending_login")
-        if not pending:
+        if not request.session.get("pending_login"):
             return Response(status_code=204, headers={"HX-Redirect": "/login"})
-        base_url = pending["base_url"]
         try:
-            token = poll_cli_token(base_url, pending["device_code"])
-        except PraiseCliLoginError as exc:
-            request.session.pop("pending_login", None)
+            done = poll_login(request)
+        except LoginFailedError as exc:
             return _login_card(request, error=str(exc))
-        except Exception as exc:  # noqa: BLE001 - transient; let the poller keep trying
-            logger.info("cli/token poll error (will retry): %s", exc)
-            return Response(status_code=204)
-        if token is None:
-            return Response(status_code=204)  # still pending; HTMX keeps polling
-
-        try:
-            me = fetch_me(base_url, token)
-            email = str(me["email"]).strip()
-        except Exception as exc:  # noqa: BLE001 - couldn't confirm identity
-            logger.warning("fetch_me failed after token grant: %s", exc)
-            request.session.pop("pending_login", None)
-            return _login_card(request, error="Praise authorization failed. Please try again.")
-
-        user = db.get_user_by_identity(base_url, email)
-        if user is None:
-            user = db.create_user(
-                base_url,
-                email,
-                hours_per_day=DEFAULT_HOURS_PER_DAY,
-                wfh_hours_per_business_day=DEFAULT_WFH_PER_BUSINESS_DAY,
-            )
-        else:
-            db.update_login(user.id)
-        db.save_praise_token(user.id, encrypt(token))
-        request.session.pop("pending_login", None)
-        request.session["user_id"] = user.id
-        return Response(status_code=204, headers={"HX-Redirect": "/"})
+        # Without a redirect HTMX keeps polling.
+        return Response(status_code=204, headers={"HX-Redirect": "/"} if done else None)
 
     @app.post("/logout")
     def logout(request: Request) -> RedirectResponse:
-        user_id = request.session.get("user_id")
-        if user_id:
-            # Best-effort revoke the Praise token, then forget it locally.
-            enc = db.get_praise_token(user_id)
-            if enc:
-                user = db.get_user_by_id(user_id)
-                with contextlib.suppress(Exception):
-                    if user:
-                        logout_token(user.praise_url, decrypt(enc))
-                db.delete_praise_token(user_id)
-            cache.clear_user(user_id)
-        request.session.clear()
+        end_session(request)
         return RedirectResponse("/login", status_code=303)
 
     @app.get("/settings", response_class=HTMLResponse)
@@ -606,19 +646,14 @@ def create_app(db: Store | None = None, clock: Clock | None = None) -> FastAPI:
         note: Annotated[str, Form()] = "",
     ) -> HTMLResponse:
         target = date.fromisoformat(day)
-        # Full-day and unpaid leave are whole days off, so worked hours are zeroed.
-        # Half-day leave keeps any hours entered for the half that is worked.
-        on_leave = leave in ("full", "unpaid")
         db.save_planned_day(
             user.id,
-            PlannedDay(
-                date=target,
-                office_minutes=0 if on_leave else _parse_hours_to_minutes(office_hours),
-                remote_minutes=0 if on_leave else _parse_hours_to_minutes(wfh_hours),
-                is_paid_leave=leave in ("full", "half"),
-                is_half_day_leave=leave == "half",
-                is_unpaid_leave=leave == "unpaid",
-                note=note.strip(),
+            planned_day(
+                target,
+                parse_hours_to_minutes(office_hours),
+                parse_hours_to_minutes(wfh_hours),
+                leave,
+                note,
             ),
         )
         return templates.TemplateResponse(
@@ -655,13 +690,3 @@ def create_app(db: Store | None = None, clock: Clock | None = None) -> FastAPI:
         return {"version": version}
 
     return app
-
-
-def _parse_hours_to_minutes(value: str) -> int:
-    """Accept '8', '7.5' or '7:30' style input."""
-    value = value.strip()
-    if not value:
-        return 0
-    if ":" in value:
-        return Duration.parse(value).minutes
-    return round(float(value) * 60)
