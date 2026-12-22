@@ -15,6 +15,8 @@ export interface Session {
 	praise_url: string | null;
 	praise_email: string | null;
 	today: string;
+	/** The hmm server for feedback reports; null hides the panel. */
+	feedback_url: string | null;
 }
 
 export interface LoginStarted {

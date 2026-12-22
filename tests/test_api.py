@@ -1,6 +1,5 @@
 """The JSON API of the web UI: sign-in, settings, month and plans."""
 
-import re
 from datetime import date, datetime
 from pathlib import Path
 
@@ -99,6 +98,7 @@ def test_the_device_flow_signs_in_and_logout_ends_it(
         "praise_url": URL,
         "praise_email": "user@example.com",
         "today": "2026-06-17",
+        "feedback_url": None,
     }
 
     revoked: list[str] = []
@@ -121,44 +121,36 @@ def test_a_refused_sign_in_says_why(client: TestClient, monkeypatch: pytest.Monk
     assert last.status_code == 429
 
 
-def test_a_month_carries_the_numbers_the_page_shows(signed_in: TestClient) -> None:
+def test_a_month_carries_its_days_and_numbers(signed_in: TestClient) -> None:
     signed_in.put("/api/plan/2026-06-19", json={"office_minutes": "6:30", "remote_minutes": "1.5"})
     month = signed_in.get("/api/month/2026/6").json()
-    page = signed_in.get("/month/2026/6").text
 
     assert (month["year"], month["month"], month["today"]) == (2026, 6, "2026-06-17")
     assert month["fetched_at"] == "14:30"
-    assert len(month["days"]) == 30
-    rows = re.findall(r'<tr id="row-([\d-]+)"(.*?)</tr>', page, re.DOTALL)
-    assert [d["date"] for d in month["days"]] == [day for day, _ in rows]
-    for day, (_, html) in zip(month["days"], rows, strict=True):
-        cells = [re.sub(r"<.*?>", "", c) for c in re.findall(r"<td.*?</td>", html, re.DOTALL)]
-        shown = [
-            str(Duration(m)) if m else "" for m in (day["office_minutes"], day["remote_minutes"])
-        ]
-        assert cells[2:4] == shown
-        assert cells[4] == str(Duration(day["balance_minutes"]))
-        assert cells[5] == day["note"]
-        assert day["can_plan"] == ("hx-get" in html)
-
-    stats = month["stats"]
-    values = re.findall(r'<span class="v[^"]*">([^<]*)</span>', page)
-    dur = lambda m: str(Duration(m))  # noqa: E731
-    deficit = stats["total_deficit_minutes"]
-    assert values == [
-        dur(stats["office_clocked_minutes"]),
-        dur(stats["office_planned_minutes"]),
-        dur(stats["office_required_minutes"]),
-        dur(stats["remote_clocked_minutes"]),
-        dur(stats["remote_planned_minutes"]),
-        dur(stats["remote_quota_minutes"]),
-        dur(stats["balance_minutes"]),
-        stats["leave_at"] or "–",  # noqa: RUF001
-        f"-{dur(deficit)}" if deficit > 0 else f"+{dur(-deficit)}",
-        dur(stats["total_required_minutes"]),
-        str(stats["working_days"]),
-        f"{stats['paid_leave_days']:g}",
-    ]
+    assert [d["date"] for d in month["days"]] == [f"2026-06-{n:02}" for n in range(1, 31)]
+    keys = ("office_minutes", "remote_minutes", "balance_minutes", "note", "can_plan")
+    days = {d["date"][-2:]: (d["day_type"], *(d[k] for k in keys)) for d in month["days"]}
+    assert days["01"] == ("working_day", 500, 0, 20, "early", False)
+    assert days["02"] == ("working_day", 0, 0, -460, "", False)
+    assert days["06"] == ("weekend", 0, 0, -1900, "", False)
+    assert days["17"] == ("working_day", 0, 0, -5740, "", False)
+    assert days["18"] == ("working_day", 480, 0, -5740, "", True)
+    assert days["19"] == ("working_day", 390, 90, -5740, "", True)
+    assert days["20"] == ("weekend", 0, 0, -5740, "", False)
+    assert month["stats"] == {
+        "office_clocked_minutes": 500,
+        "remote_clocked_minutes": 0,
+        "office_planned_minutes": 5210,
+        "office_required_minutes": 9240,
+        "remote_planned_minutes": 90,
+        "remote_quota_minutes": 1320,
+        "total_required_minutes": 10560,
+        "total_deficit_minutes": 5260,
+        "balance_minutes": -5740,
+        "leave_at": "14:10",
+        "working_days": 22,
+        "paid_leave_days": 0.0,
+    }
 
 
 def test_a_plan_is_saved_changed_and_deleted(signed_in: TestClient) -> None:

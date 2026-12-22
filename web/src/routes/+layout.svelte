@@ -1,14 +1,19 @@
 <script lang="ts">
 	import '@dorsk/tsumikit/styles/app.css';
-	import { Cluster, Container, Stack, Text, THEME_PREPAINT, ThemePicker, Toaster } from '@dorsk/tsumikit';
+	import { Hmm } from '@dorsk/hmm';
+	import { Cluster, Container, Stack, Text, ThemePicker, Toaster } from '@dorsk/tsumikit';
+	import { page } from '$app/state';
+	import { api } from '#lib/api.ts';
 	import { m } from '#lib/paraglide/messages.js';
 
 	let { children } = $props();
-</script>
 
-<svelte:head>
-	{@html `<script>${THEME_PREPAINT}</` + `script>`}
-</svelte:head>
+	let feedbackUrl = $state('');
+	api
+		.session()
+		.then((session) => (feedbackUrl = session.feedback_url ?? ''))
+		.catch(() => {});
+</script>
 
 <Container as="main" pad>
 	<Stack gap="var(--sp-3)">
@@ -26,6 +31,12 @@
 	</Stack>
 </Container>
 <Toaster />
+<Hmm
+	projectKey="praison"
+	endpoint={feedbackUrl}
+	launcher={{ form: 'edge', side: 'right', align: 'end' }}
+	context={() => ({ app: 'praison', uiVersion: __UI_VERSION__, route: page.route.id ?? page.url.pathname })}
+/>
 
 <style>
 	:global(:root) {

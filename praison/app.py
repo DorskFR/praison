@@ -1,4 +1,4 @@
-"""FastAPI web app: Praise device-flow login, then per-user month view."""
+"""FastAPI web app: Praise device-flow login, per-user month data, and the web UI."""
 
 import contextlib
 import logging
@@ -6,14 +6,12 @@ import os
 import threading
 from collections import defaultdict, deque
 from dataclasses import dataclass, replace
-from datetime import date, datetime
+from datetime import datetime
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Any
 
-from fastapi import Depends, FastAPI, Form, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
-from fastapi.staticfiles import StaticFiles
-from fastapi.templating import Jinja2Templates
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse, Response
 from starlette.middleware.sessions import SessionMiddleware
 
 from praison.api import (
@@ -21,20 +19,18 @@ from praison.api import (
     LoginFailedError,
     LoginStarted,
     create_api,
-    parse_hours_to_minutes,
-    planned_day,
 )
 from praison.calculator import calculate_month_stats, merge_actual_and_planned
 from praison.clock import Clock, SystemClock
 from praison.crypto import decrypt, encrypt, session_secret
 from praison.database import Store, create_database
-from praison.duration import JST, Duration
+from praison.duration import JST
 from praison.errors import (
     PraiseCliLoginError,
     PraiseTokenExpiredError,
     PraiseUrlNotAllowedError,
 )
-from praison.models import DayRecord, DayType, MonthStats, ServerSummary, User
+from praison.models import DayRecord, ServerSummary, User
 from praison.parser import (
     build_location_categories,
     parse_open_session,
@@ -50,6 +46,7 @@ from praison.praise.session import (
     start_cli_login,
 )
 from praison.security import assert_praise_url_allowed
+from praison.web import WebUi, content_security_policy, default_web_dir, feedback_url
 
 logger = logging.getLogger(__name__)
 
@@ -67,30 +64,13 @@ def _app_version() -> str:
 CACHE_TTL_SECONDS = 600  # auto refresh praise data every 10 minutes
 REFRESH_MIN_INTERVAL_SECONDS = 60  # ignore manual refreshes more frequent than this
 
-# Defaults for a newly registered user; both are editable per user via /settings.
+# Defaults for a newly registered user; both are editable per user in the settings.
 DEFAULT_HOURS_PER_DAY = 8
 DEFAULT_WFH_PER_BUSINESS_DAY = 1.0
-
-_TEMPLATES_DIR = Path(__file__).parent / "templates"
 
 # Login throttling: at most this many attempts per client IP per window.
 LOGIN_MAX_ATTEMPTS = int(os.environ.get("PRAISON_LOGIN_MAX_ATTEMPTS", "10"))
 LOGIN_WINDOW_SECONDS = int(os.environ.get("PRAISON_LOGIN_WINDOW_SECONDS", "300"))
-
-# All scripts/styles are served from this origin (htmx is vendored locally and
-# there are no inline scripts), so the policy can stay tight. Inline styles are
-# tolerated; they cannot exfiltrate credentials the way injected script can.
-_CSP = (
-    "default-src 'self'; "
-    "base-uri 'self'; "
-    "form-action 'self'; "
-    "frame-ancestors 'none'; "
-    "img-src 'self' data:; "
-    "style-src 'self' 'unsafe-inline'; "
-    "script-src 'self'; "
-    "connect-src 'self'; "
-    "object-src 'none'"
-)
 
 
 def _https_only() -> bool:
@@ -134,10 +114,6 @@ class CachedMonth:
     # The session the user is currently clocked into, as (category, started_at).
     # Praise's summary omits open sessions; we credit their elapsed time live.
     open_session: tuple[str, datetime] | None = None
-
-
-class _NotAuthenticatedError(Exception):
-    """Raised by the auth dependency when there is no valid session."""
 
 
 class PraiseCache:
@@ -239,14 +215,13 @@ class PraiseCache:
         )
 
 
-def _month_nav(year: int, month: int) -> dict[str, Any]:
-    prev_y, prev_m = (year - 1, 12) if month == 1 else (year, month - 1)
-    next_y, next_m = (year + 1, 1) if month == 12 else (year, month + 1)
-    return {"prev": (prev_y, prev_m), "next": (next_y, next_m)}
-
-
-def create_app(db: Store | None = None, clock: Clock | None = None) -> FastAPI:
+def create_app(
+    db: Store | None = None, clock: Clock | None = None, web_dir: Path | None = None
+) -> FastAPI:
     app = FastAPI(title="praison")
+    ui = WebUi(web_dir or default_web_dir())
+    feedback = feedback_url()
+    csp = content_security_policy(ui.index, feedback)
     app.add_middleware(
         SessionMiddleware,
         secret_key=session_secret(),
@@ -257,7 +232,7 @@ def create_app(db: Store | None = None, clock: Clock | None = None) -> FastAPI:
     @app.middleware("http")
     async def _add_security_headers(request: Request, call_next: Any) -> Response:
         response: Response = await call_next(request)
-        response.headers.setdefault("Content-Security-Policy", _CSP)
+        response.headers.setdefault("Content-Security-Policy", csp)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "no-referrer")
@@ -271,29 +246,10 @@ def create_app(db: Store | None = None, clock: Clock | None = None) -> FastAPI:
     cache = PraiseCache(db, clock)
     login_limiter = LoginRateLimiter(LOGIN_MAX_ATTEMPTS, LOGIN_WINDOW_SECONDS, clock)
     version = _app_version()
-    templates = Jinja2Templates(directory=_TEMPLATES_DIR)
-    templates.env.filters["dur"] = lambda minutes: str(Duration(int(minutes)))
-    templates.env.filters["hours"] = lambda h: str(Duration(round(h * 60)))
-    templates.env.globals["app_version"] = version
-
-    app.mount("/static", StaticFiles(directory=_TEMPLATES_DIR / "static"), name="static")
 
     def session_user(request: Request) -> User | None:
         user_id = request.session.get("user_id")
         return db.get_user_by_id(user_id) if user_id else None
-
-    def require_user(request: Request) -> User:
-        user = session_user(request)
-        if user is None:
-            raise _NotAuthenticatedError
-        return user
-
-    @app.exception_handler(_NotAuthenticatedError)
-    async def _redirect_to_login(request: Request, exc: _NotAuthenticatedError) -> Response:  # noqa: ARG001
-        # HTMX swaps wouldn't follow a 303, so ask it to do a full-page redirect.
-        if request.headers.get("HX-Request"):
-            return Response(status_code=204, headers={"HX-Redirect": "/login"})
-        return RedirectResponse("/login", status_code=303)
 
     def month_data(
         user: User,
@@ -364,19 +320,6 @@ def create_app(db: Store | None = None, clock: Clock | None = None) -> FastAPI:
                 if cached
                 else None
             ),
-        }
-
-    def month_context(
-        request: Request, user: User, year: int, month: int, *, force: bool = False
-    ) -> dict[str, Any]:
-        data = month_data(user, year, month, force=force)
-        return {
-            **data,
-            "request": request,
-            "planned_dates": {p.date for p in data["planned"]},
-            "nav": _month_nav(year, month),
-            "DayType": DayType,
-            "MonthStats": MonthStats,
         }
 
     def start_login(request: Request, praise_url: str) -> LoginStarted:
@@ -468,223 +411,9 @@ def create_app(db: Store | None = None, clock: Clock | None = None) -> FastAPI:
                 poll_login,
                 end_session,
             ),
+            feedback,
         )
     )
-
-    def _has_valid_token(request: Request) -> bool:
-        user_id = request.session.get("user_id")
-        return user_id is not None and db.get_praise_token(user_id) is not None
-
-    def _login_card(
-        request: Request, *, error: str | None = None, status: int = 200
-    ) -> HTMLResponse:
-        """Render the login card (the URL form). A fragment for HTMX, else a page."""
-        prefill_url = ""
-        reauth = False
-        user_id = request.session.get("user_id")
-        if user_id:
-            existing = db.get_user_by_id(user_id)
-            if existing:
-                prefill_url = existing.praise_url
-                reauth = True
-        template = "_login_card.html" if request.headers.get("HX-Request") else "login.html"
-        return templates.TemplateResponse(
-            request,
-            template,
-            {"request": request, "error": error, "reauth": reauth, "prefill_url": prefill_url},
-            status_code=status,
-        )
-
-    @app.get("/login", response_class=HTMLResponse)
-    def login_form(request: Request) -> Response:
-        # Skip the form only when the user is signed in AND has a usable token.
-        if _has_valid_token(request):
-            return RedirectResponse("/", status_code=303)
-        return _login_card(request)
-
-    @app.post("/login/start", response_class=HTMLResponse)
-    def login_start(
-        request: Request,
-        praise_url: Annotated[str, Form()],
-    ) -> Response:
-        try:
-            started = start_login(request, praise_url)
-        except LoginFailedError as exc:
-            return _login_card(request, error=str(exc), status=429 if exc.status == 429 else 200)
-        return templates.TemplateResponse(
-            request,
-            "_login_waiting.html",
-            {
-                "request": request,
-                "verification_url": started.verification_url,
-                "user_code": started.user_code,
-                "interval": started.interval_seconds,
-            },
-        )
-
-    @app.get("/login/poll", response_class=HTMLResponse)
-    def login_poll(request: Request) -> Response:
-        if not request.session.get("pending_login"):
-            return Response(status_code=204, headers={"HX-Redirect": "/login"})
-        try:
-            done = poll_login(request)
-        except LoginFailedError as exc:
-            return _login_card(request, error=str(exc))
-        # Without a redirect HTMX keeps polling.
-        return Response(status_code=204, headers={"HX-Redirect": "/"} if done else None)
-
-    @app.post("/logout")
-    def logout(request: Request) -> RedirectResponse:
-        end_session(request)
-        return RedirectResponse("/login", status_code=303)
-
-    @app.get("/settings", response_class=HTMLResponse)
-    def settings_form(
-        request: Request,
-        user: Annotated[User, Depends(require_user)],
-        year: int | None = None,
-        month: int | None = None,
-    ) -> HTMLResponse:
-        now = clock.now()
-        return templates.TemplateResponse(
-            request,
-            "_settings_form.html",
-            {
-                "request": request,
-                "user": user,
-                "year": year or now.year,
-                "month": month or now.month,
-            },
-        )
-
-    @app.post("/settings", response_class=HTMLResponse)
-    def settings_save(
-        request: Request,
-        user: Annotated[User, Depends(require_user)],
-        hours_per_day: Annotated[str, Form()],
-        wfh_hours_per_business_day: Annotated[str, Form()],
-        year: Annotated[int, Form()],
-        month: Annotated[int, Form()],
-    ) -> Response:
-        try:
-            hours = int(float(hours_per_day))
-            wfh = float(wfh_hours_per_business_day)
-        except ValueError:
-            # Re-render the modal (not #content) so the error stays in the dialog.
-            return templates.TemplateResponse(
-                request,
-                "_settings_form.html",
-                {
-                    "request": request,
-                    "user": user,
-                    "year": year,
-                    "month": month,
-                    "error": "Please enter valid numbers.",
-                },
-                status_code=400,
-                headers={"HX-Retarget": "#modal", "HX-Reswap": "innerHTML"},
-            )
-        db.update_settings(user.id, hours, wfh)
-        # Settings affect the month calculations, so re-render the current month.
-        user = db.get_user_by_id(user.id) or user
-        return templates.TemplateResponse(
-            request,
-            "_content.html",
-            month_context(request, user, year, month),
-        )
-
-    @app.get("/", response_class=HTMLResponse)
-    def index(user: Annotated[User, Depends(require_user)]) -> RedirectResponse:  # noqa: ARG001
-        now = clock.now()
-        return RedirectResponse(f"/month/{now.year}/{now.month}")
-
-    @app.get("/month/{year}/{month}", response_class=HTMLResponse)
-    def month_view(
-        request: Request,
-        user: Annotated[User, Depends(require_user)],
-        year: int,
-        month: int,
-    ) -> HTMLResponse:
-        return templates.TemplateResponse(
-            request, "month.html", month_context(request, user, year, month)
-        )
-
-    @app.get("/month/{year}/{month}/content", response_class=HTMLResponse)
-    def month_content(
-        request: Request,
-        user: Annotated[User, Depends(require_user)],
-        year: int,
-        month: int,
-    ) -> HTMLResponse:
-        return templates.TemplateResponse(
-            request, "_content.html", month_context(request, user, year, month)
-        )
-
-    @app.post("/month/{year}/{month}/refresh", response_class=HTMLResponse)
-    def month_refresh(
-        request: Request,
-        user: Annotated[User, Depends(require_user)],
-        year: int,
-        month: int,
-    ) -> HTMLResponse:
-        return templates.TemplateResponse(
-            request,
-            "_content.html",
-            month_context(request, user, year, month, force=True),
-        )
-
-    @app.get("/plan/{day}", response_class=HTMLResponse)
-    def plan_form(
-        request: Request, user: Annotated[User, Depends(require_user)], day: str
-    ) -> HTMLResponse:
-        target = date.fromisoformat(day)
-        planned = db.get_planned_day(user.id, target)
-        return templates.TemplateResponse(
-            request,
-            "_plan_form.html",
-            {"day": target, "planned": planned},
-        )
-
-    @app.post("/plan/{day}", response_class=HTMLResponse)
-    def plan_save(
-        request: Request,
-        user: Annotated[User, Depends(require_user)],
-        day: str,
-        office_hours: Annotated[str, Form()] = "0",
-        wfh_hours: Annotated[str, Form()] = "0",
-        leave: Annotated[str, Form()] = "none",
-        note: Annotated[str, Form()] = "",
-    ) -> HTMLResponse:
-        target = date.fromisoformat(day)
-        db.save_planned_day(
-            user.id,
-            planned_day(
-                target,
-                parse_hours_to_minutes(office_hours),
-                parse_hours_to_minutes(wfh_hours),
-                leave,
-                note,
-            ),
-        )
-        return templates.TemplateResponse(
-            request,
-            "_content.html",
-            month_context(request, user, target.year, target.month),
-        )
-
-    @app.delete("/plan/{day}", response_class=HTMLResponse)
-    def plan_delete(
-        request: Request,
-        user: Annotated[User, Depends(require_user)],
-        day: str,
-    ) -> HTMLResponse:
-        target = date.fromisoformat(day)
-        db.delete_planned_day(user.id, target)
-        return templates.TemplateResponse(
-            request,
-            "_content.html",
-            month_context(request, user, target.year, target.month),
-        )
 
     @app.get("/healthz")
     def healthz() -> Response:
@@ -699,4 +428,6 @@ def create_app(db: Store | None = None, clock: Clock | None = None) -> FastAPI:
     def version_info() -> dict[str, str]:
         return {"version": version}
 
+    # Last, so that every route above wins over a page of the UI.
+    app.include_router(ui.router())
     return app

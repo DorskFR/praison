@@ -1,3 +1,10 @@
+FROM node:26-trixie-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5 AS web
+WORKDIR /web
+COPY web/package.json web/package-lock.json web/.npmrc ./
+RUN npm ci
+COPY web/ ./
+RUN npm run build
+
 FROM ghcr.io/dorskfr/base-python:3.14@sha256:62f23b178e49fb0db739ca3918306de40365d89c7575bd917c245483eb48f929 AS builder
 # The base defaults to 65532; build steps write /app and chown /data as root.
 USER root
@@ -18,10 +25,12 @@ FROM ghcr.io/dorskfr/base-python:3.14@sha256:62f23b178e49fb0db739ca3918306de4036
 USER root
 
 COPY --from=builder /app/.venv /app/.venv
+COPY --from=web /web/build /app/web
 RUN mkdir /data && chown 65532:65532 /data
 
 ENV PATH=/app/.venv/bin:$PATH \
-    XDG_CONFIG_HOME=/data
+    XDG_CONFIG_HOME=/data \
+    PRAISON_WEB_DIR=/app/web
 
 WORKDIR /app
 

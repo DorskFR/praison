@@ -112,6 +112,9 @@ def main() -> None:
         request.session["user_id"] = user.id
         return RedirectResponse("/", status_code=303)
 
+    # The UI answers every address, so this one has to come before it.
+    app.router.routes.insert(0, app.router.routes.pop())
+
     uvicorn.run(app, host="127.0.0.1", port=port, log_config=log_config("INFO"))
 
 

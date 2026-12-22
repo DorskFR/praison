@@ -45,6 +45,7 @@ class SessionOut(BaseModel):
     praise_email: str | None
     # The server's day, in Japan.
     today: date
+    feedback_url: str | None
 
 
 class LoginIn(BaseModel):
@@ -217,7 +218,7 @@ def month_out(data: dict[str, Any]) -> MonthOut:
 
 @dataclass
 class Actions:
-    """What the API shares with the HTML pages."""
+    """What the API needs from the app."""
 
     today: Callable[[], date]
     session_user: Callable[[Request], User | None]
@@ -227,7 +228,7 @@ class Actions:
     logout: Callable[[Request], None]
 
 
-def create_api(db: Store, actions: Actions) -> APIRouter:
+def create_api(db: Store, actions: Actions, feedback_url: str | None) -> APIRouter:
     api = APIRouter(prefix="/api")
 
     def require_user(request: Request) -> User:
@@ -252,6 +253,7 @@ def create_api(db: Store, actions: Actions) -> APIRouter:
             praise_url=user.praise_url if user else None,
             praise_email=user.praise_email if user else None,
             today=actions.today(),
+            feedback_url=feedback_url,
         )
 
     @api.post("/login")

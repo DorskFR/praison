@@ -8,12 +8,15 @@ const out = process.argv[3] ?? "docs/assets";
 const browser = await chromium.launch();
 for (const [theme, width, height, name] of [
   ["dark", 800, 900, "hero-dark"],
-  ["sepia", 800, 900, "hero-light"],
+  ["light", 800, 900, "hero-light"],
 ]) {
   const page = await browser.newPage({ viewport: { width, height } });
-  await page.addInitScript((t) => localStorage.setItem("praison-theme", t), theme);
+  await page.addInitScript(
+    (mode) => localStorage.setItem("tsumikit-theme", JSON.stringify({ mode, light: "light", dark: "dark" })),
+    theme,
+  );
   await page.goto(`${base}/demo-login`);
-  await page.waitForSelector(".stats");
+  await page.waitForSelector("table tbody tr");
   const overflow = await page.evaluate(
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
   );
