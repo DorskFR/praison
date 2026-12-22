@@ -37,6 +37,9 @@ setup:
 test:
 	$(PYTHON) -m pytest --rootdir=. -o cache_dir=.cache/pytest_cache $(TESTS) -s -x -v $(options)
 
+gate: lint test
+	cd web && npm run --silent check && npm run --silent lint && npm run --silent test
+
 docker/build:
 	docker build --platform linux/amd64 -t $(REPOSITORY_NAME):$(IMAGE_TAG) .
 
