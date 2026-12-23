@@ -37,6 +37,14 @@ setup:
 test:
 	$(PYTHON) -m pytest --rootdir=. -o cache_dir=.cache/pytest_cache $(TESTS) -s -x -v $(options)
 
+gate:  ## What the push hook runs. Skipped when this exact tree already passed
+	@$$(command -v gate-once && echo --) make --no-print-directory gate/all
+
+gate/all:
+	$(PYTHON) -m mypy --cache-dir .cache/mypy_cache $(SRC)
+	$(PYTHON) -m pytest --rootdir=. -o cache_dir=.cache/pytest_cache -q $(TESTS)
+	cd web && npm run --silent check && npm run --silent lint && npm run --silent test
+
 docker/build:
 	docker build --platform linux/amd64 -t $(REPOSITORY_NAME):$(IMAGE_TAG) .
 
