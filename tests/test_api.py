@@ -1,7 +1,7 @@
 """The JSON API of the web UI: sign-in, settings, month and plans."""
 
 import json
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -155,6 +155,50 @@ def test_a_month_carries_its_days_and_numbers(signed_in: TestClient) -> None:
         "working_days": 22,
         "paid_leave_days": 0.0,
     }
+
+
+def _leave_at(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    month: app_mod.CachedMonth,
+) -> object:
+    monkeypatch.setattr(app_mod.PraiseCache, "_fetch", lambda *_: month)
+    return client.get("/api/month/2026/6").json()["stats"]["leave_at"]
+
+
+def _worked(day: int, *entries: WorkEntry) -> DayRecord:
+    return DayRecord(date(2026, 6, day), DayType.WORKING_DAY, list(entries), "")
+
+
+def test_the_running_session_counts_once_towards_the_office_hours(
+    signed_in: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ahead = WorkEntry(WorkplaceType.OFFICE, None, None, Duration(8000), "Work")
+    planned = 9 * 480
+    month = app_mod.CachedMonth(
+        [_worked(1, ahead)],
+        ServerSummary(on_site_minutes=8100, required_on_site_minutes=8580 + planned),
+        NOW.timestamp(),
+        ("on_site", NOW - timedelta(minutes=240)),
+    )
+    assert _leave_at(signed_in, monkeypatch, month) == "18:30"
+
+
+@pytest.mark.parametrize("age", [0, 5])
+@pytest.mark.parametrize("listed", [True, False])
+def test_the_running_session_counts_once_towards_the_balance(
+    signed_in: TestClient, monkeypatch: pytest.MonkeyPatch, *, listed: bool, age: int
+) -> None:
+    even = WorkEntry(WorkplaceType.OFFICE, None, None, Duration(12 * 480), "Work")
+    so_far = Duration(240 - age)
+    running = WorkEntry(WorkplaceType.OFFICE, Duration(10 * 60 + 30), None, so_far, "Work")
+    month = app_mod.CachedMonth(
+        [_worked(1, even), _worked(17, *([running] if listed else []))],
+        ServerSummary(on_site_minutes=12 * 480),
+        NOW.timestamp() - age * 60,
+        ("on_site", NOW - timedelta(minutes=240)),
+    )
+    assert _leave_at(signed_in, monkeypatch, month) == "18:30"
 
 
 def test_a_plan_is_saved_changed_and_deleted(signed_in: TestClient) -> None:
