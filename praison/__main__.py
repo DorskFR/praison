@@ -4,6 +4,8 @@
 ``python -m praison config`` writes a legacy ``config.ini`` whose credentials are
 seeded as the first user on startup (used to migrate the previous single-tenant
 deployment; new users just log in through the web form).
+``python -m praison passkey-unlink`` makes the passkeys open no account, so that the
+right one can be linked.
 """
 
 import logging
@@ -71,6 +73,10 @@ def _seed_legacy_user(db: Store) -> None:
 def main() -> None:
     if len(sys.argv) > 1 and sys.argv[1] == "config":
         configure()
+        return
+    if len(sys.argv) > 1 and sys.argv[1] == "passkey-unlink":
+        create_database().unlink_passkey_user()
+        sys.stdout.write("The passkeys open no account now.\n")
         return
 
     logging_config = log_config(os.environ.get("LOG_LEVEL", "INFO").upper())

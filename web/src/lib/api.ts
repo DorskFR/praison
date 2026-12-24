@@ -17,6 +17,8 @@ export interface Session {
 	today: string;
 	/** The hmm server for feedback reports; null hides the panel. */
 	feedback_url: string | null;
+	/** An account is linked to the passkeys, this one or another. */
+	passkeys_linked: boolean;
 }
 
 export interface LoginStarted {
@@ -116,6 +118,11 @@ export const api = {
 	login: (praise_url: string) => call<LoginStarted>('POST', '/login', { praise_url }),
 	pollLogin: () => call<{ state: 'pending' | 'done' }>('POST', '/login/poll'),
 	logout: () => call<void>('POST', '/logout'),
+	/** Signs in to the account the passkeys are linked to; 409 when there is none. */
+	passkeySession: () => call<void>('POST', '/passkey/session'),
+	/** Links the passkeys to this account, which must be signed in, as must a passkey. */
+	passkeyLink: (praise_url: string, praise_email: string) =>
+		call<void>('POST', '/passkey/link', { praise_url, praise_email }),
 	settings: () => call<Settings>('GET', '/settings'),
 	saveSettings: (settings: Settings) => call<Settings>('PUT', '/settings', settings),
 	month: (year: number, month: number) => call<Month>('GET', `/month/${year}/${month}`),

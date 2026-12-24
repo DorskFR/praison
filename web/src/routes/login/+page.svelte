@@ -2,8 +2,11 @@
 	import { Button, Callout, Card, CopyButton, Field, Heading, Input, Link, Spinner, Stack, Text } from '@dorsk/tsumikit';
 	import { goto } from '$app/navigation';
 	import { api, ApiError, type LoginStarted } from '#lib/api.ts';
+	import { owner, words } from '#lib/passkeys.svelte.ts';
 	import { m } from '#lib/paraglide/messages.js';
 
+	let ready = $state(false);
+	let entering = $state(false);
 	let url = $state('');
 	let again = $state(false);
 	let error = $state('');
@@ -20,6 +23,30 @@
 			url ||= session.praise_url ?? '';
 		})
 		.catch((cause) => (error = text(cause)));
+
+	owner.status().then((status) => (ready = status?.ready ?? false));
+
+	async function withPasskey() {
+		entering = true;
+		error = '';
+		try {
+			await owner.signIn();
+			await api.passkeySession();
+			await goto('/', { replaceState: true });
+		} catch (cause) {
+			if (cause instanceof ApiError) error = cause.status === 409 ? m.passkeys_unlinked() : cause.message;
+			else error = words(cause);
+		} finally {
+			entering = false;
+		}
+	}
+
+	/** Someone who signed in with a passkey that opens no account yet is asked about it. */
+	async function next(): Promise<string> {
+		const soon = new Promise<null>((resolve) => setTimeout(resolve, 3000, null));
+		const status = await Promise.race([owner.status(), soon]);
+		return status?.signedIn && !(await api.session()).passkeys_linked ? '/enrol' : '/';
+	}
 
 	async function start(event: SubmitEvent) {
 		event.preventDefault();
@@ -43,7 +70,7 @@
 			try {
 				const { state } = await api.pollLogin();
 				if (stopped) return;
-				if (state === 'done') return void goto('/', { replaceState: true });
+				if (state === 'done') return void goto(await next().catch(() => '/'), { replaceState: true });
 			} catch (cause) {
 				if (stopped) return;
 				// No answer at all may be a passing outage: keep asking.
@@ -93,6 +120,9 @@
 						<Button variant="primary" type="submit" loading={starting}>{m.login_continue()}</Button>
 					</Stack>
 				</form>
+				{#if ready && !again}
+					<Button loading={entering} onclick={withPasskey}>{m.passkeys_sign_in()}</Button>
+				{/if}
 			{/if}
 		</Stack>
 	</Card>

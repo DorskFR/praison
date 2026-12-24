@@ -17,6 +17,8 @@
 	import { page } from '$app/state';
 	import { api, ApiError, type Day, type DayType, type Month } from '#lib/api.ts';
 	import { dayLabel, duration, monthLabel, shiftMonth, signed } from '#lib/format.ts';
+	import Passkeys from '#lib/Passkeys.svelte';
+	import { account, loadAccount, owner, signIn } from '#lib/passkeys.svelte.ts';
 	import PlanModal from '#lib/PlanModal.svelte';
 	import { m } from '#lib/paraglide/messages.js';
 	import SettingsModal from '#lib/SettingsModal.svelte';
@@ -79,7 +81,16 @@
 		refreshing = false;
 	}
 
+	let passkeys = $state(false);
+	loadAccount();
+
+	async function showPasskeys() {
+		if (!account.status?.signedIn) await signIn();
+		passkeys = account.status?.signedIn ?? false;
+	}
+
 	async function logout() {
+		if (account.status?.signedIn) await owner.signOut().catch(() => {});
 		await api.logout().catch(() => {});
 		await goto('/login');
 	}
@@ -173,6 +184,9 @@
 				label={shown?.fetched_at ? m.action_refresh_since({ time: shown.fetched_at }) : m.action_refresh()}
 				onclick={refresh}
 			/>
+			{#if account.status?.ready}
+				<IconButton icon="key-round" label={m.passkeys_title()} onclick={showPasskeys} />
+			{/if}
 			<IconButton icon="settings" label={m.action_settings()} onclick={() => (settings = true)} />
 			<IconButton icon="log-out" label={m.action_logout()} onclick={logout} />
 		</Cluster>
@@ -249,6 +263,8 @@
 		}}
 	/>
 {/if}
+
+<Passkeys bind:open={passkeys} />
 
 <style>
 	.month {

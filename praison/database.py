@@ -58,6 +58,15 @@ def _month_bounds(year: int, month: int) -> tuple[date, date]:
     return start, end
 
 
+# The one account a passkey opens. Same statement for both databases.
+_PASSKEY_USER = """
+    CREATE TABLE IF NOT EXISTS passkey_user (
+        one INTEGER PRIMARY KEY CHECK (one = 1),
+        user_id TEXT NOT NULL
+    )
+"""
+
+
 def _new_user_id() -> str:
     return uuid.uuid4().hex
 
@@ -90,6 +99,14 @@ class Store(Protocol):
     def save_praise_token(self, user_id: str, token: str) -> None: ...
 
     def delete_praise_token(self, user_id: str) -> None: ...
+
+    def get_passkey_user(self) -> str | None: ...
+
+    def link_passkey_user(self, user_id: str) -> bool:
+        """Links the first account; False when another one is linked already."""
+        ...
+
+    def unlink_passkey_user(self) -> None: ...
 
     def save_planned_day(self, user_id: str, planned: PlannedDay) -> None: ...
 
@@ -196,6 +213,7 @@ class SqliteStore:
             # login); drop it. Tokens replace it.
             conn.execute("DROP TABLE IF EXISTS praise_sessions")
             conn.execute(_TOKENS_SQLITE)
+            conn.execute(_PASSKEY_USER)
             conn.commit()
 
     def create_user(
@@ -269,6 +287,25 @@ class SqliteStore:
                 "UPDATE planned_days SET user_id = ? WHERE user_id = ?",
                 (user_id, _LEGACY_USER_ID),
             )
+            conn.commit()
+
+    def get_passkey_user(self) -> str | None:
+        with sqlite3.connect(self.db_path) as conn:
+            row = conn.execute("SELECT user_id FROM passkey_user").fetchone()
+            return row[0] if row else None
+
+    def link_passkey_user(self, user_id: str) -> bool:
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                "INSERT INTO passkey_user (one, user_id) VALUES (1, ?) ON CONFLICT DO NOTHING",
+                (user_id,),
+            )
+            conn.commit()
+        return self.get_passkey_user() == user_id
+
+    def unlink_passkey_user(self) -> None:
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute("DELETE FROM passkey_user")
             conn.commit()
 
     def save_planned_day(self, user_id: str, planned: PlannedDay) -> None:
@@ -420,6 +457,7 @@ class PostgresStore:
             )
             cur.execute("DROP TABLE IF EXISTS praise_sessions")
             cur.execute(_TOKENS_PG)
+            cur.execute(_PASSKEY_USER)
             conn.commit()
 
     def create_user(
@@ -494,6 +532,26 @@ class PostgresStore:
                 "UPDATE planned_days SET user_id = %s WHERE user_id = %s",
                 (user_id, _LEGACY_USER_ID),
             )
+            conn.commit()
+
+    def get_passkey_user(self) -> str | None:
+        with self._connect() as conn, conn.cursor() as cur:
+            cur.execute("SELECT user_id FROM passkey_user")
+            row = cur.fetchone()
+            return row[0] if row else None
+
+    def link_passkey_user(self, user_id: str) -> bool:
+        with self._connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO passkey_user (one, user_id) VALUES (1, %s) ON CONFLICT DO NOTHING",
+                (user_id,),
+            )
+            conn.commit()
+        return self.get_passkey_user() == user_id
+
+    def unlink_passkey_user(self) -> None:
+        with self._connect() as conn, conn.cursor() as cur:
+            cur.execute("DELETE FROM passkey_user")
             conn.commit()
 
     def save_planned_day(self, user_id: str, planned: PlannedDay) -> None:

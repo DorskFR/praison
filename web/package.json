@@ -1,7 +1,7 @@
 {
 	"name": "praison-web",
 	"private": true,
-	"version": "0.8.1",
+	"version": "0.9.0",
 	"license": "MIT",
 	"type": "module",
 	"imports": {
@@ -28,6 +28,7 @@
 	},
 	"dependencies": {
 		"@dorsk/hmm": "^0.14.0",
+		"@dorsk/kagi": "github:DorskFR/kagi#v0.8.0",
 		"@dorsk/tsumikit": "^0.122.3"
 	}
 }

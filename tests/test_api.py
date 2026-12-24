@@ -1,9 +1,11 @@
 """The JSON API of the web UI: sign-in, settings, month and plans."""
 
+import json
 from datetime import date, datetime
 from pathlib import Path
 
 import pytest
+import requests
 from fastapi.testclient import TestClient
 
 import praison.app as app_mod
@@ -12,6 +14,7 @@ from praison.crypto import encrypt
 from praison.database import SqliteStore
 from praison.duration import JST, Duration
 from praison.models import DayRecord, DayType, ServerSummary, User, WorkEntry, WorkplaceType
+from praison.passkeys import service_url
 from praison.praise.session import CliLoginStart
 
 NOW = datetime(2026, 6, 17, 14, 30, tzinfo=JST)
@@ -99,6 +102,7 @@ def test_the_device_flow_signs_in_and_logout_ends_it(
         "praise_email": "user@example.com",
         "today": "2026-06-17",
         "feedback_url": None,
+        "passkeys_linked": False,
     }
 
     revoked: list[str] = []
@@ -218,3 +222,128 @@ def test_an_expired_authorization_asks_to_reconnect(
     assert signed_in.get("/api/month/2026/6").json()["needs_reauth"] is True
     store.save_praise_token(user.id, encrypt("again"))
     assert signed_in.get("/api/session").json()["needs_reauth"] is False
+
+
+TOKEN = "the-passkey-session"  # noqa: S105
+
+
+@pytest.fixture
+def passkeys(monkeypatch: pytest.MonkeyPatch, store: SqliteStore) -> TestClient:
+    """A client of praison beside a kagi service that knows one session."""
+    monkeypatch.setenv("PRAISON_PASSKEY_SERVICE", "http://127.0.0.1:8099")
+    monkeypatch.setenv("PRAISON_SESSION_SECRET", "test-session-secret")
+    monkeypatch.setenv("PRAISON_HTTPS_ONLY", "false")
+    return TestClient(app_mod.create_app(db=store, clock=FakeClock(NOW)))
+
+
+@pytest.fixture
+def asked(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, str]]:
+    asked: list[dict[str, str]] = []
+
+    def get(
+        http: requests.Session, url: str, *, headers: dict[str, str], **_: object
+    ) -> requests.Response:
+        assert not http.trust_env
+        assert url == "http://127.0.0.1:8099/auth/passkey"
+        asked.append(headers)
+        response = requests.Response()
+        response.status_code = 200
+        known = headers["Cookie"] == f"__Host-praison_session={TOKEN}"
+        response._content = json.dumps({"ready": True, "signedIn": known}).encode()  # noqa: SLF001
+        return response
+
+    monkeypatch.setattr("praison.passkeys.requests.Session.get", get)
+    return asked
+
+
+ORIGIN = {"Origin": "http://testserver"}
+
+
+def _with_passkey(
+    client: TestClient,
+    path: str,
+    token: str = TOKEN,
+    origin: dict[str, str] = ORIGIN,
+    email: str = "user@example.com",
+    server: str = URL,
+) -> int:
+    cookies = [f"{name}={value}" for name, value in client.cookies.items()]
+    header = "; ".join([*cookies, f"__Host-praison_session={token}"])
+    body = {"praise_url": server, "praise_email": email}
+    return client.post(path, headers={"Cookie": header, **origin}, json=body).status_code
+
+
+def test_a_passkey_opens_the_linked_account_and_no_other(
+    passkeys: TestClient,
+    asked: list[dict[str, str]],
+    store: SqliteStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    other = store.create_user(URL, "other@example.com", 8, 1.0)
+    assert _with_passkey(passkeys, "/api/passkey/session") == 409, "nothing is linked yet"
+    assert _with_passkey(passkeys, "/api/passkey/link") == 401, "a passkey alone links nothing"
+    assert store.get_passkey_user() is None
+
+    _grant(monkeypatch)
+    passkeys.post("/api/login", json={"praise_url": "praise.example"})
+    passkeys.post("/api/login/poll")
+    alone = passkeys.post(
+        "/api/passkey/link", headers=ORIGIN, json={"praise_url": "x", "praise_email": "x"}
+    )
+    assert alone.status_code == 401, "Praise alone links nothing"
+    link = "/api/passkey/link"
+    assert _with_passkey(passkeys, link, email="shown@example.com") == 409, "not the one shown"
+    assert _with_passkey(passkeys, link, server="https://other.example") == 409, "same email"
+    for origin in (
+        {},
+        {"Origin": "http://sibling"},
+        {"Origin": "http://[::1"},
+        {**ORIGIN, "Sec-Fetch-Site": "same-site"},
+    ):
+        assert _with_passkey(passkeys, link, origin=origin) == 403, origin
+    assert store.get_passkey_user() is None
+    assert _with_passkey(passkeys, "/api/passkey/link", "made-up") == 401
+    assert _with_passkey(passkeys, "/api/passkey/link") == 204
+    linked = store.get_user_by_identity(URL, "user@example.com")
+    assert linked
+    assert store.get_passkey_user() == linked.id != other.id
+
+    assert _with_passkey(passkeys, "/api/passkey/link") == 204, "again is fine"
+    monkeypatch.setattr(app_mod, "fetch_me", lambda _base, _tok: {"email": "other@example.com"})
+    passkeys.post("/api/login", json={"praise_url": "praise.example"})
+    passkeys.post("/api/login/poll")
+    other_link = _with_passkey(passkeys, "/api/passkey/link", email="other@example.com")
+    assert other_link == 409, "it never moves"
+    assert store.get_passkey_user() == linked.id
+
+    passkeys.cookies.clear()
+    assert _with_passkey(passkeys, "/api/passkey/session", "made-up") == 401
+    assert passkeys.get("/api/session").json()["signed_in"] is False
+    assert _with_passkey(passkeys, "/api/passkey/session") == 204
+    assert passkeys.get("/api/session").json()["praise_email"] == "user@example.com"
+    ended = passkeys.post("/api/logout").headers["set-cookie"]
+    assert '__Host-praison_session=""' in ended
+    assert "Max-Age=0" in ended
+    assert "Secure" in ended
+    store.unlink_passkey_user()
+    assert _with_passkey(passkeys, "/api/passkey/session") == 409
+    assert all(set(headers) == {"Cookie"} for headers in asked)
+    assert all("session=ey" not in headers["Cookie"] for headers in asked), "praison's own stays"
+
+
+def test_a_passkey_opens_nothing_when_the_service_is_off_or_silent(
+    client: TestClient, passkeys: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert _with_passkey(client, "/api/passkey/session") == 404
+
+    def down(*_: object, **__: object) -> None:
+        raise requests.ConnectionError
+
+    monkeypatch.setattr("praison.passkeys.requests.Session.get", down)
+    assert _with_passkey(passkeys, "/api/passkey/session") == 401
+
+
+def test_a_broken_service_address_only_turns_passkeys_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    for value in ("", "ftp://127.0.0.1", "http://[::1", "nonsense"):
+        monkeypatch.setenv("PRAISON_PASSKEY_SERVICE", value)
+        assert service_url() is None
