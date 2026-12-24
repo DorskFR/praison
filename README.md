@@ -47,6 +47,7 @@ docker run -d -p 24601:24601 -v praison-data:/data ghcr.io/dorskfr/praison:lates
 | `PRAISON_HTTPS_ONLY` | `true` | `Secure` flag on the session cookie |
 | `PRAISON_SECRET_KEY` | generated in `/data` | Key that encrypts stored Praise tokens |
 | `PRAISON_FEEDBACK_URL` | unset | [hmm](https://github.com/DorskFR/hmm) server for the feedback panel; no panel when unset |
+| `PRAISON_PASSKEY_SERVICE` | unset | Address of a [kagi-service](https://github.com/DorskFR/kagi/blob/main/docs/owner.md) for one person's passkeys; no passkeys when unset. `/auth/passkey` must reach the service |
 | `PORT` | `24601` | Listen port |
 | `LOG_LEVEL` | `INFO` | Log level; logs are logfmt on stderr |
 

@@ -14,6 +14,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 from starlette.middleware.sessions import SessionMiddleware
 
+from praison import passkeys
 from praison.api import (
     Actions,
     LoginFailedError,
@@ -246,6 +247,7 @@ def create_app(
     cache = PraiseCache(db, clock)
     login_limiter = LoginRateLimiter(LOGIN_MAX_ATTEMPTS, LOGIN_WINDOW_SECONDS, clock)
     version = _app_version()
+    passkey_service = passkeys.service_url()
 
     def session_user(request: Request) -> User | None:
         user_id = request.session.get("user_id")
@@ -386,6 +388,14 @@ def create_app(
         request.session["user_id"] = user.id
         return True
 
+    def open_session(request: Request, user: User) -> None:
+        request.session.clear()
+        request.session["user_id"] = user.id
+        db.update_login(user.id)
+
+    def passkey(request: Request) -> bool:
+        return passkeys.signed_in(passkey_service or "", request.cookies.get(passkeys.COOKIE))
+
     def end_session(request: Request) -> None:
         """Best-effort revoke the Praise token, then forget it and the session."""
         user_id = request.session.get("user_id")
@@ -410,6 +420,8 @@ def create_app(
                 start_login,
                 poll_login,
                 end_session,
+                passkey if passkey_service else None,
+                open_session,
             ),
             feedback,
         )

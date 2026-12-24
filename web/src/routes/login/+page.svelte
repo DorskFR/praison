@@ -2,8 +2,11 @@
 	import { Button, Callout, Card, CopyButton, Field, Heading, Input, Link, Spinner, Stack, Text } from '@dorsk/tsumikit';
 	import { goto } from '$app/navigation';
 	import { api, ApiError, type LoginStarted } from '#lib/api.ts';
+	import { owner, words } from '#lib/passkeys.svelte.ts';
 	import { m } from '#lib/paraglide/messages.js';
 
+	let ready = $state(false);
+	let entering = $state(false);
 	let url = $state('');
 	let again = $state(false);
 	let error = $state('');
@@ -20,6 +23,28 @@
 			url ||= session.praise_url ?? '';
 		})
 		.catch((cause) => (error = text(cause)));
+
+	owner.status().then((status) => (ready = status?.ready ?? false));
+
+	async function withPasskey() {
+		entering = true;
+		error = '';
+		try {
+			await owner.signIn();
+			await api.passkeySession();
+			await goto('/', { replaceState: true });
+		} catch (cause) {
+			if (cause instanceof ApiError) error = cause.status === 409 ? m.passkeys_unlinked() : cause.message;
+			else error = words(cause);
+		} finally {
+			entering = false;
+		}
+	}
+
+	/** A passkey signed in to before Praise is linked to the account Praise just opened. */
+	async function linkPasskey() {
+		if ((await owner.status())?.signedIn) await api.passkeyLink().catch(() => {});
+	}
 
 	async function start(event: SubmitEvent) {
 		event.preventDefault();
@@ -43,6 +68,7 @@
 			try {
 				const { state } = await api.pollLogin();
 				if (stopped) return;
+				if (state === 'done') await linkPasskey();
 				if (state === 'done') return void goto('/', { replaceState: true });
 			} catch (cause) {
 				if (stopped) return;
@@ -93,6 +119,9 @@
 						<Button variant="primary" type="submit" loading={starting}>{m.login_continue()}</Button>
 					</Stack>
 				</form>
+				{#if ready && !again}
+					<Button loading={entering} onclick={withPasskey}>{m.passkeys_sign_in()}</Button>
+				{/if}
 			{/if}
 		</Stack>
 	</Card>

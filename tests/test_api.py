@@ -1,9 +1,11 @@
 """The JSON API of the web UI: sign-in, settings, month and plans."""
 
+import json
 from datetime import date, datetime
 from pathlib import Path
 
 import pytest
+import requests
 from fastapi.testclient import TestClient
 
 import praison.app as app_mod
@@ -218,3 +220,87 @@ def test_an_expired_authorization_asks_to_reconnect(
     assert signed_in.get("/api/month/2026/6").json()["needs_reauth"] is True
     store.save_praise_token(user.id, encrypt("again"))
     assert signed_in.get("/api/session").json()["needs_reauth"] is False
+
+
+TOKEN = "the-passkey-session"  # noqa: S105
+
+
+@pytest.fixture
+def passkeys(monkeypatch: pytest.MonkeyPatch, store: SqliteStore) -> TestClient:
+    """A client of praison beside a kagi service that knows one session."""
+    monkeypatch.setenv("PRAISON_PASSKEY_SERVICE", "http://127.0.0.1:8099")
+    monkeypatch.setenv("PRAISON_SESSION_SECRET", "test-session-secret")
+    monkeypatch.setenv("PRAISON_HTTPS_ONLY", "false")
+    return TestClient(app_mod.create_app(db=store, clock=FakeClock(NOW)))
+
+
+@pytest.fixture
+def asked(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, str]]:
+    asked: list[dict[str, str]] = []
+
+    def get(url: str, *, headers: dict[str, str], **_: object) -> requests.Response:
+        assert url == "http://127.0.0.1:8099/auth/passkey"
+        asked.append(headers)
+        response = requests.Response()
+        response.status_code = 200
+        known = headers["Cookie"] == f"__Host-praison_session={TOKEN}"
+        response._content = json.dumps({"ready": True, "signedIn": known}).encode()  # noqa: SLF001
+        return response
+
+    monkeypatch.setattr("praison.passkeys.requests.get", get)
+    return asked
+
+
+def _with_passkey(client: TestClient, path: str, token: str = TOKEN) -> int:
+    cookies = [f"{name}={value}" for name, value in client.cookies.items()]
+    header = "; ".join([*cookies, f"__Host-praison_session={token}"])
+    return client.post(path, headers={"Cookie": header}).status_code
+
+
+def test_a_passkey_opens_the_linked_account_and_no_other(
+    passkeys: TestClient,
+    asked: list[dict[str, str]],
+    store: SqliteStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    other = store.create_user(URL, "other@example.com", 8, 1.0)
+    assert _with_passkey(passkeys, "/api/passkey/session") == 409, "nothing is linked yet"
+    assert _with_passkey(passkeys, "/api/passkey/link") == 401, "a passkey alone links nothing"
+    assert store.get_passkey_user() is None
+
+    _grant(monkeypatch)
+    passkeys.post("/api/login", json={"praise_url": "praise.example"})
+    passkeys.post("/api/login/poll")
+    assert passkeys.post("/api/passkey/link").status_code == 401, "Praise alone links nothing"
+    assert _with_passkey(passkeys, "/api/passkey/link", "made-up") == 401
+    assert _with_passkey(passkeys, "/api/passkey/link") == 204
+    linked = store.get_user_by_identity(URL, "user@example.com")
+    assert linked
+    assert store.get_passkey_user() == linked.id != other.id
+
+    assert _with_passkey(passkeys, "/api/passkey/link") == 204, "again is fine"
+    monkeypatch.setattr(app_mod, "fetch_me", lambda _base, _tok: {"email": "other@example.com"})
+    passkeys.post("/api/login", json={"praise_url": "praise.example"})
+    passkeys.post("/api/login/poll")
+    assert _with_passkey(passkeys, "/api/passkey/link") == 409, "it never moves"
+    assert store.get_passkey_user() == linked.id
+
+    passkeys.cookies.clear()
+    assert _with_passkey(passkeys, "/api/passkey/session", "made-up") == 401
+    assert passkeys.get("/api/session").json()["signed_in"] is False
+    assert _with_passkey(passkeys, "/api/passkey/session") == 204
+    assert passkeys.get("/api/session").json()["praise_email"] == "user@example.com"
+    assert all(set(headers) == {"Cookie"} for headers in asked)
+    assert all("session=ey" not in headers["Cookie"] for headers in asked), "praison's own stays"
+
+
+def test_a_passkey_opens_nothing_when_the_service_is_off_or_silent(
+    client: TestClient, passkeys: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert _with_passkey(client, "/api/passkey/session") == 404
+
+    def down(*_: object, **__: object) -> None:
+        raise requests.ConnectionError
+
+    monkeypatch.setattr("praison.passkeys.requests.get", down)
+    assert _with_passkey(passkeys, "/api/passkey/session") == 401

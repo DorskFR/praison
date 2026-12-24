@@ -226,6 +226,9 @@ class Actions:
     start_login: Callable[[Request, str], LoginStarted]
     poll_login: Callable[[Request], bool]
     logout: Callable[[Request], None]
+    # Whether the request carries a passkey sign-in; None while passkeys are off.
+    passkey: Callable[[Request], bool] | None
+    open_session: Callable[[Request, User], None]
 
 
 def create_api(db: Store, actions: Actions, feedback_url: str | None) -> APIRouter:
@@ -279,6 +282,30 @@ def create_api(db: Store, actions: Actions, feedback_url: str | None) -> APIRout
     @api.post("/logout", status_code=204)
     def logout(request: Request) -> Response:
         actions.logout(request)
+        return Response(status_code=204)
+
+    def require_passkey(request: Request) -> None:
+        if actions.passkey is None:
+            raise HTTPException(404, "passkeys are off")
+        if not actions.passkey(request):
+            raise HTTPException(401, "not signed in with a passkey")
+
+    @api.post("/passkey/link", status_code=204, dependencies=[Depends(require_passkey)])
+    def passkey_link(user: SignedIn) -> Response:
+        """The passkeys open the account that is signed in now. Needs both sign-ins at once, and
+        never moves to another account."""
+        if not db.link_passkey_user(user.id):
+            raise HTTPException(409, "the passkeys are linked to another account")
+        return Response(status_code=204)
+
+    @api.post("/passkey/session", status_code=204, dependencies=[Depends(require_passkey)])
+    def passkey_session(request: Request) -> Response:
+        """Signs in to the linked account, and to no other."""
+        user_id = db.get_passkey_user()
+        user = db.get_user_by_id(user_id) if user_id else None
+        if user is None:
+            raise HTTPException(409, "no account is linked to the passkeys")
+        actions.open_session(request, user)
         return Response(status_code=204)
 
     @api.get("/settings")

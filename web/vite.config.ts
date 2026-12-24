@@ -21,5 +21,5 @@ export default defineConfig({
 		sveltekit({ preprocess: vitePreprocess(), adapter: adapter({ fallback: 'index.html' }) })
 	],
 	define: { __UI_VERSION__: JSON.stringify(pkg.version) },
-	server: { proxy: { '/api': server, '/version': server, '/demo-login': server } }
+	server: { proxy: { '/auth': 'http://127.0.0.1:8099', '/api': server, '/version': server, '/demo-login': server } }
 });

@@ -116,6 +116,10 @@ export const api = {
 	login: (praise_url: string) => call<LoginStarted>('POST', '/login', { praise_url }),
 	pollLogin: () => call<{ state: 'pending' | 'done' }>('POST', '/login/poll'),
 	logout: () => call<void>('POST', '/logout'),
+	/** Signs in to the account the passkeys are linked to; 409 when there is none. */
+	passkeySession: () => call<void>('POST', '/passkey/session'),
+	/** Links the passkeys to the account that is signed in; needs a passkey sign-in too. */
+	passkeyLink: () => call<void>('POST', '/passkey/link'),
 	settings: () => call<Settings>('GET', '/settings'),
 	saveSettings: (settings: Settings) => call<Settings>('PUT', '/settings', settings),
 	month: (year: number, month: number) => call<Month>('GET', `/month/${year}/${month}`),

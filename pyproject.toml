@@ -1,6 +1,6 @@
 [project]
 name = "praison"
-version = "0.8.1"
+version = "0.9.0"
 description = "Plans office, WFH and leave days on top of a Praise time-tracking account and projects the month's hours."
 authors = [
     { name = "DorskFR", email = "dorsk.dev@gmail.com" }
