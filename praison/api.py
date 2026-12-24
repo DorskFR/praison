@@ -53,6 +53,7 @@ class SessionOut(BaseModel):
 
 class LinkIn(BaseModel):
     # The account the person was shown: it must still be the one signed in.
+    praise_url: str
     praise_email: str
 
 
@@ -313,7 +314,7 @@ def create_api(db: Store, actions: Actions, feedback_url: str | None) -> APIRout
     def passkey_link(user: SignedIn, body: LinkIn) -> Response:
         """The passkeys open the account that is signed in now. Needs both sign-ins at once, and
         never moves to another account."""
-        if body.praise_email != user.praise_email:
+        if (body.praise_url, body.praise_email) != (user.praise_url, user.praise_email):
             raise HTTPException(409, "another account is signed in now")
         if not db.link_passkey_user(user.id):
             raise HTTPException(409, "the passkeys are linked to another account")

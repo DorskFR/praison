@@ -12,12 +12,22 @@ COOKIE = "__Host-praison_session"
 _TIMEOUT_SECONDS = 3
 
 
+def _host(url: str) -> str:
+    """Host and port of an http(s) URL, empty for anything else."""
+    try:
+        parts = urlsplit(url)
+        hostname = parts.hostname
+    except ValueError:
+        return ""
+    return parts.netloc if parts.scheme in ("http", "https") and hostname else ""
+
+
 def service_url() -> str | None:
     """The kagi service; unset or empty turns passkeys off."""
     value = os.environ.get("PRAISON_PASSKEY_SERVICE", "").strip().rstrip("/")
     if not value:
         return None
-    if urlsplit(value).scheme not in ("http", "https") or not urlsplit(value).hostname:
+    if not _host(value):
         logger.error("passkeys off: PRAISON_PASSKEY_SERVICE is not an http(s) URL: %s", value)
         return None
     return value
@@ -25,9 +35,7 @@ def service_url() -> str | None:
 
 def same_origin(origin: str | None, site: str | None, host: str | None) -> bool:
     """A browser names the page a POST comes from. Same-site cookies alone let siblings in."""
-    return (
-        bool(origin and host) and urlsplit(origin).netloc == host and site in (None, "same-origin")
-    )
+    return bool(host) and _host(origin or "") == host and site in (None, "same-origin")
 
 
 def signed_in(service: str, token: str | None) -> bool:

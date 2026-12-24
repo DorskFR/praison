@@ -14,6 +14,7 @@ from praison.crypto import encrypt
 from praison.database import SqliteStore
 from praison.duration import JST, Duration
 from praison.models import DayRecord, DayType, ServerSummary, User, WorkEntry, WorkplaceType
+from praison.passkeys import service_url
 from praison.praise.session import CliLoginStart
 
 NOW = datetime(2026, 6, 17, 14, 30, tzinfo=JST)
@@ -264,10 +265,11 @@ def _with_passkey(
     token: str = TOKEN,
     origin: dict[str, str] = ORIGIN,
     email: str = "user@example.com",
+    server: str = URL,
 ) -> int:
     cookies = [f"{name}={value}" for name, value in client.cookies.items()]
     header = "; ".join([*cookies, f"__Host-praison_session={token}"])
-    body = {"praise_email": email}
+    body = {"praise_url": server, "praise_email": email}
     return client.post(path, headers={"Cookie": header, **origin}, json=body).status_code
 
 
@@ -285,11 +287,19 @@ def test_a_passkey_opens_the_linked_account_and_no_other(
     _grant(monkeypatch)
     passkeys.post("/api/login", json={"praise_url": "praise.example"})
     passkeys.post("/api/login/poll")
-    alone = passkeys.post("/api/passkey/link", headers=ORIGIN, json={"praise_email": "x"})
+    alone = passkeys.post(
+        "/api/passkey/link", headers=ORIGIN, json={"praise_url": "x", "praise_email": "x"}
+    )
     assert alone.status_code == 401, "Praise alone links nothing"
     link = "/api/passkey/link"
     assert _with_passkey(passkeys, link, email="shown@example.com") == 409, "not the one shown"
-    for origin in ({}, {"Origin": "http://sibling"}, {**ORIGIN, "Sec-Fetch-Site": "same-site"}):
+    assert _with_passkey(passkeys, link, server="https://other.example") == 409, "same email"
+    for origin in (
+        {},
+        {"Origin": "http://sibling"},
+        {"Origin": "http://[::1"},
+        {**ORIGIN, "Sec-Fetch-Site": "same-site"},
+    ):
         assert _with_passkey(passkeys, link, origin=origin) == 403, origin
     assert store.get_passkey_user() is None
     assert _with_passkey(passkeys, "/api/passkey/link", "made-up") == 401
@@ -331,3 +341,9 @@ def test_a_passkey_opens_nothing_when_the_service_is_off_or_silent(
 
     monkeypatch.setattr("praison.passkeys.requests.Session.get", down)
     assert _with_passkey(passkeys, "/api/passkey/session") == 401
+
+
+def test_a_broken_service_address_only_turns_passkeys_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    for value in ("", "ftp://127.0.0.1", "http://[::1", "nonsense"):
+        monkeypatch.setenv("PRAISON_PASSKEY_SERVICE", value)
+        assert service_url() is None

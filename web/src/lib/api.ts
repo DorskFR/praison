@@ -121,7 +121,8 @@ export const api = {
 	/** Signs in to the account the passkeys are linked to; 409 when there is none. */
 	passkeySession: () => call<void>('POST', '/passkey/session'),
 	/** Links the passkeys to this account, which must be signed in, as must a passkey. */
-	passkeyLink: (praise_email: string) => call<void>('POST', '/passkey/link', { praise_email }),
+	passkeyLink: (praise_url: string, praise_email: string) =>
+		call<void>('POST', '/passkey/link', { praise_url, praise_email }),
 	settings: () => call<Settings>('GET', '/settings'),
 	saveSettings: (settings: Settings) => call<Settings>('PUT', '/settings', settings),
 	month: (year: number, month: number) => call<Month>('GET', `/month/${year}/${month}`),

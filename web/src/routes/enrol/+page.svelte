@@ -12,6 +12,7 @@
 	let step = $state<'checking' | 'name' | 'try' | 'link' | 'ask' | 'dead'>('checking');
 	let name = $state('');
 	let email = $state('');
+	let server = $state('');
 	let busy = $state(false);
 	let error = $state('');
 
@@ -60,7 +61,8 @@
 	async function afterSignIn() {
 		const session = await api.session();
 		if (session.passkeys_linked) location.replace('/');
-		else if (session.signed_in && session.praise_email) {
+		else if (session.signed_in && session.praise_email && session.praise_url) {
+			server = session.praise_url;
 			email = session.praise_email;
 			step = 'ask';
 		} else step = 'link';
@@ -79,7 +81,7 @@
 
 	const link = () =>
 		run(
-			() => api.passkeyLink(email),
+			() => api.passkeyLink(server, email),
 			() => location.replace('/'),
 		);
 </script>
@@ -103,7 +105,7 @@
 		<Button tone="accent" loading={busy} onclick={signIn}>{m.passkeys_sign_in()}</Button>
 		{#if error}<p class="error" role="alert">{error}</p>{/if}
 	{:else if step === 'ask'}
-		<p>{m.passkeys_link_ask({ email })}</p>
+		<p>{m.passkeys_link_ask({ email, server })}</p>
 		<p>{m.passkeys_link_note()}</p>
 		<Button tone="accent" loading={busy} onclick={link}>{m.passkeys_link({ email })}</Button>
 		<a href="/">{m.passkeys_link_skip()}</a>

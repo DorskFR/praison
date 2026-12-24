@@ -105,7 +105,7 @@
 	"passkeys_enrol_other": "That was another passkey. The new one still has to be tried.",
 	"passkeys_enrol_link": "The passkey works. It opens no account yet: sign in with Praise, then choose to link it.",
 	"passkeys_unlinked": "This passkey opens no account yet. Sign in with Praise to link it.",
-	"passkeys_link_ask": "Let the passkeys open {email}?",
+	"passkeys_link_ask": "Let the passkeys open the account {email} on {server}?",
 	"passkeys_link_note": "Only do this for your own account: it cannot be moved to another one here.",
 	"passkeys_link": "Link to {email}",
 	"passkeys_link_skip": "Not now"
