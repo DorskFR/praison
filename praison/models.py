@@ -1,8 +1,9 @@
 """Data models for attendance and planning."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from enum import StrEnum
+from typing import Self
 
 from praison.duration import Duration
 
@@ -53,6 +54,11 @@ class WorkEntry:
     duration: Duration
     category: str
 
+    @property
+    def is_open(self) -> bool:
+        """Clocked in and not out yet."""
+        return self.clock_in is not None and self.clock_out is None
+
 
 @dataclass
 class DayRecord:
@@ -81,6 +87,21 @@ class DayRecord:
             for entry in self.entries
             if entry.workplace == WorkplaceType.WFH and not self._is_leave_entry(entry)
         )
+
+    @property
+    def has_open_session(self) -> bool:
+        """Whether the entries hold the session running now."""
+        return any(entry.is_open for entry in self.entries)
+
+    def with_open_session_advanced(self, minutes: int) -> Self:
+        """The record `minutes` after it was read, the running session that much longer."""
+        entries = [
+            replace(entry, duration=Duration(entry.duration.minutes + minutes))
+            if entry.is_open
+            else entry
+            for entry in self.entries
+        ]
+        return replace(self, entries=entries)
 
     def _is_leave_entry(self, entry: WorkEntry) -> bool:
         """Check if entry is a leave entry."""

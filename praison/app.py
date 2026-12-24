@@ -270,6 +270,7 @@ def create_app(
         # minutes until clock-out; we add its elapsed time (to the matching bucket) so
         # the displayed "Clocked", the office floor, and "leave at" all match Praise's
         # live dashboard. Only applies to the month that actually contains today.
+        shown_summary = summary
         live_office_minutes = 0
         live_remote_minutes = 0
         is_current_month = (year, month) == (today.year, today.month)
@@ -280,11 +281,16 @@ def create_app(
                 live_remote_minutes = elapsed
             else:
                 live_office_minutes = elapsed
-            summary = replace(
+            shown_summary = replace(
                 summary,
                 on_site_minutes=summary.on_site_minutes + live_office_minutes,
                 remote_minutes=summary.remote_minutes + live_remote_minutes,
             )
+            since_fetch = max(0, int((now.timestamp() - cached.fetched_at) // 60))
+            actual_records = [
+                record.with_open_session_advanced(since_fetch) if record.date == today else record
+                for record in actual_records
+            ]
         planned = db.get_planned_days_for_month(user.id, year, month)
         merged = merge_actual_and_planned(
             actual_records,
@@ -301,7 +307,7 @@ def create_app(
             now=now,
             hours_per_day=user.hours_per_day,
             wfh_hours_per_day=user.wfh_hours_per_business_day,
-            server_summary=summary,
+            server_summary=summary,  # without the live session, which goes in on its own
             planned_days=planned,
             live_office_minutes=live_office_minutes,
             live_remote_minutes=live_remote_minutes,
@@ -314,7 +320,7 @@ def create_app(
             "stats": stats,
             "daily_balances": daily_balances,
             "planned": planned,
-            "summary": summary,
+            "summary": shown_summary,
             "needs_reauth": cache.needs_reauth(user.id),
             "fetch_error": cache.last_error(user.id),
             "fetched_at": (

@@ -228,7 +228,9 @@ def _suggested_clockout(
     are *currently clocked into*. Praise's summary counts only closed sessions, so those
     minutes are missing from `on_site_minutes`/`remote_minutes` until you clock out —
     but they are real work happening now, so we credit them to today's worked total and
-    to the office floor, matching Praise's own live dashboard.
+    to the office floor, matching Praise's own live dashboard. `server_summary` must come
+    without them. The timesheet may list the open session among today's entries; then
+    today's worked total holds it already.
     """
     today = now.date()
     today_record = next((r for r in merged_records if r.date == today), None)
@@ -245,10 +247,13 @@ def _suggested_clockout(
             break
         remaining_quota_before_today = max(0, remaining_quota_before_today - record.remote_minutes)
 
+    listed = today_record.has_open_session
+    unlisted_office = 0 if listed else live_office_minutes
+    unlisted_remote = 0 if listed else live_remote_minutes
     capped_today_wfh = min(
-        today_record.remote_minutes + live_remote_minutes, remaining_quota_before_today
+        today_record.remote_minutes + unlisted_remote, remaining_quota_before_today
     )
-    today_worked = today_record.office_minutes + live_office_minutes + capped_today_wfh
+    today_worked = today_record.office_minutes + unlisted_office + capped_today_wfh
     balance_remaining = minutes_needed_today - today_worked
 
     # Office-floor constraint: WFH (over quota or not) can never count toward the office
@@ -262,7 +267,7 @@ def _suggested_clockout(
         office_required = server_summary.required_on_site_minutes
     else:
         office_done = (
-            sum(r.office_minutes for r in merged_records if r.date <= today) + live_office_minutes
+            sum(r.office_minutes for r in merged_records if r.date <= today) + unlisted_office
         )
         future_planned_office = sum(r.office_minutes for r in merged_records if r.date > today)
         office_required = office_required_minutes
