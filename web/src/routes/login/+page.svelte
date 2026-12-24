@@ -41,9 +41,11 @@
 		}
 	}
 
-	/** A passkey signed in to before Praise is linked to the account Praise just opened. */
-	async function linkPasskey() {
-		if ((await owner.status())?.signedIn) await api.passkeyLink().catch(() => {});
+	/** Someone who signed in with a passkey that opens no account yet is asked about it. */
+	async function next(): Promise<string> {
+		const soon = new Promise<null>((resolve) => setTimeout(resolve, 3000, null));
+		const status = await Promise.race([owner.status(), soon]);
+		return status?.signedIn && !(await api.session()).passkeys_linked ? '/enrol' : '/';
 	}
 
 	async function start(event: SubmitEvent) {
@@ -68,8 +70,7 @@
 			try {
 				const { state } = await api.pollLogin();
 				if (stopped) return;
-				if (state === 'done') await linkPasskey();
-				if (state === 'done') return void goto('/', { replaceState: true });
+				if (state === 'done') return void goto(await next().catch(() => '/'), { replaceState: true });
 			} catch (cause) {
 				if (stopped) return;
 				// No answer at all may be a passing outage: keep asking.

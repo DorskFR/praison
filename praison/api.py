@@ -8,6 +8,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
 from pydantic import BaseModel, Field, field_validator
 
+from praison import passkeys
 from praison.database import Store
 from praison.duration import Duration
 from praison.models import DayRecord, DayType, PlannedDay, User
@@ -46,6 +47,13 @@ class SessionOut(BaseModel):
     # The server's day, in Japan.
     today: date
     feedback_url: str | None
+    # An account is linked to the passkeys, this one or another.
+    passkeys_linked: bool
+
+
+class LinkIn(BaseModel):
+    # The account the person was shown: it must still be the one signed in.
+    praise_email: str
 
 
 class LoginIn(BaseModel):
@@ -257,6 +265,7 @@ def create_api(db: Store, actions: Actions, feedback_url: str | None) -> APIRout
             praise_email=user.praise_email if user else None,
             today=actions.today(),
             feedback_url=feedback_url,
+            passkeys_linked=db.get_passkey_user() is not None,
         )
 
     @api.post("/login")
@@ -282,18 +291,30 @@ def create_api(db: Store, actions: Actions, feedback_url: str | None) -> APIRout
     @api.post("/logout", status_code=204)
     def logout(request: Request) -> Response:
         actions.logout(request)
-        return Response(status_code=204)
+        response = Response(status_code=204)
+        # Also when the passkey service is away: its cookie must not reopen the account.
+        response.delete_cookie(
+            passkeys.COOKIE, path="/", secure=True, httponly=True, samesite="strict"
+        )
+        return response
 
     def require_passkey(request: Request) -> None:
         if actions.passkey is None:
             raise HTTPException(404, "passkeys are off")
+        headers = request.headers
+        if not passkeys.same_origin(
+            headers.get("origin"), headers.get("sec-fetch-site"), headers.get("host")
+        ):
+            raise HTTPException(403, "not from this page")
         if not actions.passkey(request):
             raise HTTPException(401, "not signed in with a passkey")
 
     @api.post("/passkey/link", status_code=204, dependencies=[Depends(require_passkey)])
-    def passkey_link(user: SignedIn) -> Response:
+    def passkey_link(user: SignedIn, body: LinkIn) -> Response:
         """The passkeys open the account that is signed in now. Needs both sign-ins at once, and
         never moves to another account."""
+        if body.praise_email != user.praise_email:
+            raise HTTPException(409, "another account is signed in now")
         if not db.link_passkey_user(user.id):
             raise HTTPException(409, "the passkeys are linked to another account")
         return Response(status_code=204)

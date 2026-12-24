@@ -18,8 +18,16 @@ def service_url() -> str | None:
     if not value:
         return None
     if urlsplit(value).scheme not in ("http", "https") or not urlsplit(value).hostname:
-        raise ValueError(f"PRAISON_PASSKEY_SERVICE is not an http(s) URL: {value}")
+        logger.error("passkeys off: PRAISON_PASSKEY_SERVICE is not an http(s) URL: %s", value)
+        return None
     return value
+
+
+def same_origin(origin: str | None, site: str | None, host: str | None) -> bool:
+    """A browser names the page a POST comes from. Same-site cookies alone let siblings in."""
+    return (
+        bool(origin and host) and urlsplit(origin).netloc == host and site in (None, "same-origin")
+    )
 
 
 def signed_in(service: str, token: str | None) -> bool:
@@ -27,12 +35,14 @@ def signed_in(service: str, token: str | None) -> bool:
     if not token:
         return False
     try:
-        response = requests.get(
-            f"{service}/auth/passkey",
-            headers={"Cookie": f"{COOKIE}={token}"},
-            timeout=_TIMEOUT_SECONDS,
-            allow_redirects=False,
-        )
+        with requests.Session() as http:
+            http.trust_env = False  # no proxy may see the session
+            response = http.get(
+                f"{service}/auth/passkey",
+                headers={"Cookie": f"{COOKIE}={token}"},
+                timeout=_TIMEOUT_SECONDS,
+                allow_redirects=False,
+            )
         return response.status_code == 200 and response.json().get("signedIn") is True
     except (requests.RequestException, ValueError, AttributeError) as exc:
         logger.warning("the passkey service did not answer: %s", type(exc).__name__)

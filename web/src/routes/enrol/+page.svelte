@@ -3,24 +3,26 @@
 	import { OwnerError, takeLinkToken } from '@dorsk/kagi/owner';
 	import { Button, Field, Input } from '@dorsk/tsumikit';
 	import { onMount } from 'svelte';
-	import { api } from '#lib/api.ts';
+	import { api, ApiError } from '#lib/api.ts';
 	import { m } from '#lib/paraglide/messages.js';
 	import { owner, words } from '#lib/passkeys.svelte.ts';
 
 	const token = takeLinkToken();
 
-	let step = $state<'checking' | 'name' | 'try' | 'link' | 'dead'>('checking');
+	let step = $state<'checking' | 'name' | 'try' | 'link' | 'ask' | 'dead'>('checking');
 	let name = $state('');
+	let email = $state('');
 	let busy = $state(false);
 	let error = $state('');
 
 	function failed(e: unknown) {
 		const dead = step !== 'try' && e instanceof OwnerError && e.reason === 'refused';
 		if (dead) step = 'dead';
-		error = dead ? m.passkeys_enrol_dead() : words(e);
+		error = dead ? m.passkeys_enrol_dead() : e instanceof ApiError ? e.message : words(e);
 	}
 
-	onMount(() => {
+	onMount(async () => {
+		if (!token && (await owner.status())?.signedIn) return afterSignIn().catch(failed);
 		if (!passkeysSupported() || !token) {
 			step = 'dead';
 			error = token ? m.passkeys_unsupported() : m.passkeys_enrol_empty();
@@ -54,24 +56,32 @@
 		);
 	}
 
-	// The passkey opens the account that is signed in here, once both sign-ins are there.
-	async function signIn() {
-		let linked = false;
-		let used: string | undefined;
-		await run(
+	/** With both sign-ins there, asks which account the passkeys open. Never links unasked. */
+	async function afterSignIn() {
+		const session = await api.session();
+		if (session.passkeys_linked) location.replace('/');
+		else if (session.signed_in && session.praise_email) {
+			email = session.praise_email;
+			step = 'ask';
+		} else step = 'link';
+	}
+
+	const signIn = () =>
+		run(
 			async () => {
 				await owner.signIn();
-				used = (await owner.status())?.passkeys.find((passkey) => passkey.current)?.name;
-				linked = (await api.session()).signed_in;
-				if (linked) await api.passkeyLink();
+				const current = (await owner.status())?.passkeys.find((passkey) => passkey.current);
+				if (current?.name === name.trim()) await afterSignIn();
+				else error = m.passkeys_enrol_other();
 			},
-			() => {
-				if (used !== name.trim()) error = m.passkeys_enrol_other();
-				else if (linked) location.replace('/');
-				else step = 'link';
-			},
+			() => {},
 		);
-	}
+
+	const link = () =>
+		run(
+			() => api.passkeyLink(email),
+			() => location.replace('/'),
+		);
 </script>
 
 <!-- A second link in the same tab changes only the fragment, which loads nothing by itself. -->
@@ -91,6 +101,12 @@
 	{:else if step === 'try'}
 		<p role="status">{m.passkeys_enrol_done()}</p>
 		<Button tone="accent" loading={busy} onclick={signIn}>{m.passkeys_sign_in()}</Button>
+		{#if error}<p class="error" role="alert">{error}</p>{/if}
+	{:else if step === 'ask'}
+		<p>{m.passkeys_link_ask({ email })}</p>
+		<p>{m.passkeys_link_note()}</p>
+		<Button tone="accent" loading={busy} onclick={link}>{m.passkeys_link({ email })}</Button>
+		<a href="/">{m.passkeys_link_skip()}</a>
 		{#if error}<p class="error" role="alert">{error}</p>{/if}
 	{:else if step === 'link'}
 		<p role="status">{m.passkeys_enrol_link()}</p>

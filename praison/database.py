@@ -106,6 +106,8 @@ class Store(Protocol):
         """Links the first account; False when another one is linked already."""
         ...
 
+    def unlink_passkey_user(self) -> None: ...
+
     def save_planned_day(self, user_id: str, planned: PlannedDay) -> None: ...
 
     def get_planned_day(self, user_id: str, target_date: date) -> PlannedDay | None: ...
@@ -300,6 +302,11 @@ class SqliteStore:
             )
             conn.commit()
         return self.get_passkey_user() == user_id
+
+    def unlink_passkey_user(self) -> None:
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute("DELETE FROM passkey_user")
+            conn.commit()
 
     def save_planned_day(self, user_id: str, planned: PlannedDay) -> None:
         with sqlite3.connect(self.db_path) as conn:
@@ -541,6 +548,11 @@ class PostgresStore:
             )
             conn.commit()
         return self.get_passkey_user() == user_id
+
+    def unlink_passkey_user(self) -> None:
+        with self._connect() as conn, conn.cursor() as cur:
+            cur.execute("DELETE FROM passkey_user")
+            conn.commit()
 
     def save_planned_day(self, user_id: str, planned: PlannedDay) -> None:
         with self._connect() as conn, conn.cursor() as cur:

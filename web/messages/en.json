@@ -83,7 +83,7 @@
 	"passkeys_remove": "Remove {name}",
 	"passkeys_remove_confirm": "Remove",
 	"passkeys_remove_title": "Remove {name}?",
-	"passkeys_remove_note": "It no longer signs in, and what it signed in is signed out. Signing in with Praise keeps working.",
+	"passkeys_remove_note": "It no longer signs in. A browser it signed in to praison can stay signed in for up to 14 days. Signing in with Praise keeps working.",
 	"passkeys_again": "Sign in again",
 	"passkeys_again_note": "Then repeat what you wanted to do.",
 	"passkeys_enrol_intro": "Add a passkey that opens your praison account.",
@@ -103,6 +103,10 @@
 	"passkeys_error_failed": "That did not work.",
 	"passkeys_unsupported": "This browser has no passkeys.",
 	"passkeys_enrol_other": "That was another passkey. The new one still has to be tried.",
-	"passkeys_enrol_link": "The passkey works. It opens no account yet: sign in with Praise once, in this browser, and it is linked to that account.",
-	"passkeys_unlinked": "This passkey opens no account yet. Sign in with Praise once, in this browser, to link it."
+	"passkeys_enrol_link": "The passkey works. It opens no account yet: sign in with Praise, then choose to link it.",
+	"passkeys_unlinked": "This passkey opens no account yet. Sign in with Praise to link it.",
+	"passkeys_link_ask": "Let the passkeys open {email}?",
+	"passkeys_link_note": "Only do this for your own account: it cannot be moved to another one here.",
+	"passkeys_link": "Link to {email}",
+	"passkeys_link_skip": "Not now"
 }
