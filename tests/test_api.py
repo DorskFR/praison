@@ -198,7 +198,28 @@ def test_the_running_session_counts_once_towards_the_balance(
         NOW.timestamp() - age * 60,
         ("on_site", NOW - timedelta(minutes=240)),
     )
-    assert _leave_at(signed_in, monkeypatch, month) == "18:30"
+    assert _leave_at(signed_in, monkeypatch, month) == ("18:30" if listed else "19:30")
+
+
+@pytest.mark.parametrize(
+    ("ahead", "running", "leave_at"),
+    [(0, 240, "19:30"), (0, 420, "16:30"), (180, 240, "15:30")],
+)
+def test_the_leave_time_includes_the_break_of_a_session_that_reaches_six_hours(
+    signed_in: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    ahead: int,
+    running: int,
+    leave_at: str,
+) -> None:
+    before = WorkEntry(WorkplaceType.OFFICE, None, None, Duration(12 * 480 + ahead), "Work")
+    month = app_mod.CachedMonth(
+        [_worked(1, before)],
+        ServerSummary(on_site_minutes=12 * 480 + ahead),
+        NOW.timestamp(),
+        ("on_site", NOW - timedelta(minutes=running)),
+    )
+    assert _leave_at(signed_in, monkeypatch, month) == leave_at
 
 
 def test_a_plan_is_saved_changed_and_deleted(signed_in: TestClient) -> None:
