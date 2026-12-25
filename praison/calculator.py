@@ -231,6 +231,10 @@ def _suggested_clockout(
     to the office floor, matching Praise's own live dashboard. `server_summary` must come
     without them. The timesheet may list the open session among today's entries; then
     today's worked total holds it already.
+
+    A running session the timesheet does not list is counted gross. Praise takes the
+    mandatory break off once such a session reaches the threshold, so the balance-neutral
+    time includes that break as soon as the session is bound to get there.
     """
     today = now.date()
     today_record = next((r for r in merged_records if r.date == today), None)
@@ -255,6 +259,9 @@ def _suggested_clockout(
     )
     today_worked = today_record.office_minutes + unlisted_office + capped_today_wfh
     balance_remaining = minutes_needed_today - today_worked
+    running = unlisted_office + unlisted_remote
+    if running and running + max(0, balance_remaining) >= MANDATORY_BREAK_THRESHOLD:
+        balance_remaining += MANDATORY_BREAK_DURATION
 
     # Office-floor constraint: WFH (over quota or not) can never count toward the office
     # requirement, so any office shortfall not covered by future planned office must be
