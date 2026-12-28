@@ -206,6 +206,37 @@ def test_over_quota_wfh_excluded_from_eom_surplus() -> None:
     assert stats.total_deficit == -33.0
 
 
+def test_all_hours_count_wfh_above_the_quota() -> None:
+    # December 2025: 23 working days, so 34:30 of WFH quota; one leave day, 176h required.
+    today = date(2025, 12, 29)
+    records = generate_month_calendar(2025, 12)
+    leave, *worked = (r for r in records if r.day_type == DayType.WORKING_DAY and r.date <= today)
+    leave.day_type = DayType.PAID_LEAVE
+    worked = worked[:-1]  # nothing yet today
+    assert len(worked) == 19
+    for i, r in enumerate(worked):
+        for place, total in ((WorkplaceType.OFFICE, 7054), (WorkplaceType.WFH, 2520)):
+            minutes = total // 19 + (i < total % 19)
+            r.entries.append(WorkEntry(place, None, None, Duration(minutes), "Work"))
+    merged = merge_actual_and_planned(
+        [r for r in records if r.date <= today], [], 2025, 12, today=today
+    )
+    stats, _ = calculate_month_stats(2025, 12, merged, now=_noon(today), planned_days=[])
+    assert stats.balance_minutes == -(7 * 60 + 56)
+    assert round(stats.total_deficit * 60) == -4
+    assert stats.uncapped_balance_minutes == -26
+    assert round(stats.uncapped_deficit * 60) == -(7 * 60 + 34)
+
+
+def test_all_hours_equal_the_strict_numbers_below_the_quota() -> None:
+    records = [_work_day(1, 400, 90), _work_day(2, 300, 60)]
+    stats, _ = calculate_month_stats(
+        YEAR, MONTH, records, now=_noon(date(YEAR, MONTH, 2)), wfh_hours_per_day=2
+    )
+    assert stats.uncapped_balance_minutes == stats.balance_minutes == -110
+    assert stats.uncapped_deficit == stats.total_deficit
+
+
 def test_leave_at_ignores_over_quota_wfh() -> None:
     # Quota fully burned on earlier days; today's WFH is entirely over quota and
     # must not count toward the suggested clock-out.

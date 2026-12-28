@@ -71,6 +71,10 @@ export interface Stats {
 	leave_at: string | null;
 	working_days: number;
 	paid_leave_days: number;
+	/** Office and WFH together, the WFH above the quota included. */
+	all_clocked_minutes: number | null;
+	all_balance_minutes: number;
+	all_deficit_minutes: number;
 }
 
 export interface Month {

@@ -80,6 +80,7 @@ def calculate_month_stats(
     daily_balances: dict[date, int] = {}
     running_balance_minutes = 0
     current_balance_minutes = 0
+    uncapped_balance_minutes = 0
 
     # WFH quota is based on total business days in the month (calendar-based,
     # not reduced by leave) — count first to know the total quota.
@@ -129,6 +130,9 @@ def calculate_month_stats(
 
         if is_past_or_today:
             current_balance_minutes = running_balance_minutes
+            uncapped_balance_minutes += (
+                record.office_minutes + record.remote_minutes - record.expected_minutes
+            )
 
     # Requirements
     actual_working_days = working_days - paid_leave_days
@@ -167,6 +171,7 @@ def calculate_month_stats(
         actual_wfh_hours=total_wfh_minutes / 60,
         paid_leave_days=paid_leave_days,
         balance_minutes=current_balance_minutes,
+        uncapped_balance_minutes=uncapped_balance_minutes,
         suggested_clockout_time=suggested_clockout_time,
         discrepancies=discrepancies,
     )

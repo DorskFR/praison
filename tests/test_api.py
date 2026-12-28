@@ -154,6 +154,9 @@ def test_a_month_carries_its_days_and_numbers(signed_in: TestClient) -> None:
         "leave_at": "14:10",
         "working_days": 22,
         "paid_leave_days": 0.0,
+        "all_clocked_minutes": 500,
+        "all_balance_minutes": -5740,
+        "all_deficit_minutes": 5260,
     }
 
 
@@ -275,6 +278,18 @@ def test_settings_change_the_month(signed_in: TestClient) -> None:
     assert signed_in.get("/api/settings").json() == settings
     after = signed_in.get("/api/month/2026/6").json()["stats"]["total_required_minutes"]
     assert after == before * 6 / 8
+
+
+def test_nothing_is_clocked_without_praise_data(
+    signed_in: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def down(*_args: object) -> app_mod.CachedMonth:
+        raise requests.ConnectionError("down")
+
+    monkeypatch.setattr(app_mod.PraiseCache, "_fetch", down)
+    stats = signed_in.get("/api/month/2026/6").json()["stats"]
+    assert stats["all_clocked_minutes"] is None
+    assert stats["all_balance_minutes"] == stats["balance_minutes"]
 
 
 def test_an_expired_authorization_asks_to_reconnect(

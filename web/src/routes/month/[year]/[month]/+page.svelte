@@ -155,6 +155,22 @@
 					{ label: m.row_working(), value: s.working_days },
 					{ label: m.row_leave(), value: s.paid_leave_days }
 				]
+			},
+			{
+				title: m.stat_all(),
+				rows: [
+					{ label: m.row_clocked(), value: clocked(s.all_clocked_minutes) },
+					{
+						label: m.row_to_date(),
+						value: duration(s.all_balance_minutes),
+						tone: tone(s.all_balance_minutes < 0)
+					},
+					{
+						label: m.row_end(),
+						value: signed(-s.all_deficit_minutes),
+						tone: tone(s.all_deficit_minutes > 0)
+					}
+				]
 			}
 		];
 	});
