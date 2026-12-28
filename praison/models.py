@@ -166,6 +166,7 @@ class MonthStats:
     actual_wfh_hours: float
     paid_leave_days: float
     balance_minutes: int
+    uncapped_balance_minutes: int  # every WFH minute counted, whatever the quota
     suggested_clockout_time: str | None = None  # e.g., "17:30" or "Done ✓"
     discrepancies: list[str] = field(default_factory=list)
 
@@ -202,3 +203,8 @@ class MonthStats:
         wfh_contribution = min(self.total_wfh_hours, self.wfh_quota_hours)
         total_worked = self.total_office_hours + wfh_contribution
         return self.total_required_hours - total_worked
+
+    @property
+    def uncapped_deficit(self) -> float:
+        """Total hours deficit at end of month with every WFH hour counted."""
+        return self.total_required_hours - self.total_office_hours - self.total_wfh_hours

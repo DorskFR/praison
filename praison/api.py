@@ -122,6 +122,10 @@ class StatsOut(BaseModel):
     leave_at: str | None
     working_days: int
     paid_leave_days: float
+    # Office and WFH together, the WFH above the quota included.
+    all_clocked_minutes: int | None
+    all_balance_minutes: int
+    all_deficit_minutes: int
 
 
 class MonthOut(BaseModel):
@@ -220,6 +224,11 @@ def month_out(data: dict[str, Any]) -> MonthOut:
             leave_at=stats.suggested_clockout_time,
             working_days=stats.working_days,
             paid_leave_days=stats.paid_leave_days,
+            all_clocked_minutes=(
+                summary.on_site_minutes + summary.remote_minutes if summary else None
+            ),
+            all_balance_minutes=stats.uncapped_balance_minutes,
+            all_deficit_minutes=_minutes(stats.uncapped_deficit),
         ),
         days=[day(r) for r in data["records"]],
     )
