@@ -229,7 +229,7 @@
 		{/if}
 		{#each shown.warnings as warning (warning)}<Callout tone="warn">{warning}</Callout>{/each}
 
-		<AutoGrid min="8rem" gap="var(--sp-2)">
+		<AutoGrid min="8rem" maxCols={3} gap="var(--sp-2)">
 			{#each stats as stat (stat.title)}<Stat {...stat} />{/each}
 		</AutoGrid>
 
