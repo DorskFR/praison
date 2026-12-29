@@ -1,0 +1,2 @@
+commit = ["python-format"]
+gate = ["make --no-print-directory gate/all"]

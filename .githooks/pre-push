@@ -1,2 +1,0 @@
-#!/bin/sh
-exec $(command -v gate-once && echo --pushed --) make --no-print-directory gate/all

@@ -30,7 +30,7 @@ make screenshots DEMO_PORT=24699
 
 ## Hooks
 
-`.githooks/pre-commit` runs ruff on staged files; `.githooks/pre-push` runs `make gate`: mypy, the tests and the checks of the web UI.
+`kihon.toml` lists the checks: ruff on staged files at a commit, `make gate` at a push: mypy, the tests and the checks of the web UI.
 
 ## Image scan
 
