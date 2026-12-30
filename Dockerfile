@@ -5,7 +5,7 @@ RUN npm ci
 COPY web/ ./
 RUN npm run build
 
-FROM ghcr.io/dorskfr/base-python:3.14@sha256:2103153e9cbba42fa5f4f09629baced205813cd8859a7c24e1acad6877b29ce2 AS builder
+FROM ghcr.io/dorskfr/base-python:3.14@sha256:140586bd91e9a9865a89f2fcbd47b766cb99f88efec4e85db7c7015fc596f219 AS builder
 # The base defaults to 65532; build steps write /app and chown /data as root.
 USER root
 
@@ -21,7 +21,7 @@ RUN uv sync --frozen --no-dev --no-install-project --no-editable
 COPY praison ./praison
 RUN uv sync --frozen --no-dev --no-editable
 
-FROM ghcr.io/dorskfr/base-python:3.14@sha256:2103153e9cbba42fa5f4f09629baced205813cd8859a7c24e1acad6877b29ce2
+FROM ghcr.io/dorskfr/base-python:3.14@sha256:140586bd91e9a9865a89f2fcbd47b766cb99f88efec4e85db7c7015fc596f219
 USER root
 
 COPY --from=builder /app/.venv /app/.venv
