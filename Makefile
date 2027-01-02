@@ -71,5 +71,12 @@ scan:
 	docker save -o .cache/image.tar $(REPOSITORY_NAME):$(IMAGE_TAG)
 	docker run --rm -v $(HOME)/.cache/trivy:/root/.cache/trivy -v $(CURDIR)/.cache/image.tar:/image.tar:ro $(TRIVY_IMAGE) \
 		image --scanners vuln --exit-code 1 --input /image.tar; rc=$$?; rm -f .cache/image.tar; exit $$rc
+	@$(MAKE) -s scan/list-age
+
+# Trivy takes an expired list without a word and finds nothing newer in it.
+scan/list-age:
+	@day=$$(sed -n 's/.*"UpdatedAt":"\([^T]*\).*/\1/p' $(HOME)/.cache/trivy/db/metadata.json); \
+		age=$$((($$(date +%s) - $$(date -d "$$day" +%s)) / 86400)); \
+		[ $$age -lt 2 ] || echo "WARNING: vulnerability list $$age days old ($$day): what became known since then is not found" >&2
 
 .PHONY: $(shell grep --no-filename -E '^([a-zA-Z_-]|\/)+:' $(MAKEFILE_LIST) | sed 's/:.*//')
